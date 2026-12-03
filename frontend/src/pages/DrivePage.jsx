@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { clearToken, getToken } from '../utils/auth.js'
 
@@ -16,6 +16,45 @@ function validateFolderName(name) {
   return ''
 }
 
+function formatSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let value = bytes / 1024
+  let unitIndex = 0
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024
+    unitIndex += 1
+  }
+  return `${value.toFixed(1)} ${units[unitIndex]}`
+}
+
+function sendFile(url, token, file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', url)
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) {
+        onProgress(Math.round((e.loaded / e.total) * 100))
+      }
+    }
+    xhr.onload = () => {
+      let data
+      try {
+        data = JSON.parse(xhr.responseText)
+      } catch {
+        data = {}
+      }
+      resolve({ status: xhr.status, data })
+    }
+    xhr.onerror = () => reject(new Error('Network error'))
+
+    const formData = new FormData()
+    formData.append('file', file)
+    xhr.send(formData)
+  })
+}
+
 function DrivePage() {
   const navigate = useNavigate()
   const { folderId = 'root' } = useParams()
@@ -25,10 +64,16 @@ function DrivePage() {
   const [newName, setNewName] = useState('')
   const [nameError, setNameError] = useState('')
   const [creating, setCreating] = useState(false)
+  const fileInputRef = useRef(null)
+  const [selectedFile, setSelectedFile] = useState(null)
+  const [uploadProgress, setUploadProgress] = useState(null)
+  const [uploadMessage, setUploadMessage] = useState('')
+  const [uploadError, setUploadError] = useState('')
 
   const requestKey = `${folderId}:${reloadKey}`
   const loading = result.key !== requestKey
   const errorMessage = loading ? '' : result.error
+  const uploading = uploadProgress !== null
 
   useEffect(() => {
     if (!token) return
@@ -118,6 +163,54 @@ function DrivePage() {
     }
   }
 
+  function handleFileChange(e) {
+    setSelectedFile(e.target.files[0] || null)
+    setUploadError('')
+    setUploadMessage('')
+  }
+
+  async function handleUpload(e) {
+    e.preventDefault()
+    setUploadError('')
+    setUploadMessage('')
+
+    if (!selectedFile) {
+      setUploadError('Izaberite datoteku.')
+      return
+    }
+
+    setUploadProgress(0)
+    try {
+      const { status, data } = await sendFile(
+        `${FILES_API_URL}/folders/${encodeURIComponent(folderId)}/files`,
+        token,
+        selectedFile,
+        setUploadProgress,
+      )
+
+      if (status === 401) {
+        clearToken()
+        navigate('/login', { replace: true, state: { message: SESSION_EXPIRED_MESSAGE } })
+        return
+      }
+      if (status !== 201) {
+        setUploadError(data.errors?.file || data.detail || 'Otpremanje datoteke nije uspelo.')
+        return
+      }
+
+      setUploadMessage(`Datoteka „${data.name}“ je otpremljena.`)
+      setSelectedFile(null)
+      if (fileInputRef.current) {
+        fileInputRef.current.value = ''
+      }
+      setReloadKey((current) => current + 1)
+    } catch {
+      setUploadError(SERVER_UNAVAILABLE_MESSAGE)
+    } finally {
+      setUploadProgress(null)
+    }
+  }
+
   return (
     <div>
       <h2>Moj disk</h2>
@@ -146,6 +239,22 @@ function DrivePage() {
         {nameError && <p style={{ color: 'red' }}>{nameError}</p>}
       </form>
 
+      <form onSubmit={handleUpload} noValidate>
+        <input
+          ref={fileInputRef}
+          type="file"
+          aria-label="Datoteka za otpremanje"
+          onChange={handleFileChange}
+          disabled={uploading}
+        />
+        <button type="submit" disabled={uploading || loading || Boolean(errorMessage)}>
+          {uploading ? 'Otpremanje...' : 'Otpremi'}
+        </button>
+        {uploading && <p>Otpremanje... {uploadProgress}%</p>}
+        {uploadMessage && <p style={{ color: 'green' }}>{uploadMessage}</p>}
+        {uploadError && <p style={{ color: 'red' }}>{uploadError}</p>}
+      </form>
+
       {loading && <p>Učitavanje...</p>}
       {errorMessage && (
         <p style={{ color: 'red' }}>
@@ -162,7 +271,10 @@ function DrivePage() {
               {item.type === 'folder' ? (
                 <Link to={`/drive/${item.id}`}>📁 {item.name}</Link>
               ) : (
-                <span>📄 {item.name}</span>
+                <span>
+                  📄 {item.name}
+                  {item.size != null && ` — ${formatSize(item.size)}`}
+                </span>
               )}
             </li>
           ))}
