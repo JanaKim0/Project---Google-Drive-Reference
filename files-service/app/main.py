@@ -9,6 +9,7 @@ from app.auth import get_current_user
 from app.config import FRONTEND_URL
 from app.db import client, ensure_indexes
 from app.routes import router
+from app.storage import ensure_bucket
 
 DEFAULT_MESSAGES = {
     "missing": "Polje je obavezno.",
@@ -21,6 +22,7 @@ DEFAULT_MESSAGES = {
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     ensure_indexes()
+    ensure_bucket()
     yield
 
 

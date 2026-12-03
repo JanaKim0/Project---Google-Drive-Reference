@@ -1,14 +1,26 @@
+import mimetypes
+import uuid
 from datetime import datetime, timezone
 from typing import Annotated
 
 from bson import ObjectId
 from bson.errors import InvalidId
-from fastapi import APIRouter, Depends, HTTPException, Path, status
+from fastapi import APIRouter, Depends, HTTPException, Path, UploadFile, status
+from fastapi.responses import JSONResponse
 from pymongo.errors import DuplicateKeyError
 
 from app.auth import get_current_user
+from app.config import MAX_UPLOAD_SIZE_BYTES
 from app.db import items_collection
-from app.schemas import CreateFolderRequest, FolderResponse, ItemResponse, PathItem
+from app.schemas import (
+    CreateFolderRequest,
+    FileResponse,
+    FolderResponse,
+    ItemResponse,
+    PathItem,
+    validate_file_name,
+)
+from app.storage import StorageUnavailableError, delete_object, upload_object
 
 router = APIRouter()
 
@@ -17,6 +29,9 @@ MAX_ITEMS_PER_FOLDER = 1000
 
 FOLDER_NOT_FOUND_MESSAGE = "Folder nije pronađen."
 FOLDER_EXISTS_MESSAGE = "Folder sa ovim nazivom već postoji na ovoj lokaciji."
+FILE_EXISTS_MESSAGE = "Datoteka sa ovim nazivom već postoji u ovom folderu."
+FILE_TOO_LARGE_MESSAGE = "Datoteka je prevelika. Maksimalna veličina je {limit} MB."
+STORAGE_UNAVAILABLE_MESSAGE = "Skladište datoteka trenutno nije dostupno. Pokušajte kasnije."
 
 FolderId = Annotated[str, Path(max_length=24)]
 
@@ -80,14 +95,20 @@ def get_folder_content(folder_id: FolderId, user: dict = Depends(get_current_use
     items = (
         items_collection.find(
             {"owner_id": owner_id, "parent_id": parent_id},
-            {"name": 1, "type": 1, "created_at": 1},
+            {"name": 1, "type": 1, "size": 1, "created_at": 1},
         )
         .sort([("type", -1), ("name", 1)])
         .limit(MAX_ITEMS_PER_FOLDER)
     )
 
     return [
-        ItemResponse(id=str(item["_id"]), name=item["name"], type=item["type"], created_at=item["created_at"])
+        ItemResponse(
+            id=str(item["_id"]),
+            name=item["name"],
+            type=item["type"],
+            size=item.get("size"),
+            created_at=item["created_at"],
+        )
         for item in items
     ]
 
@@ -112,3 +133,78 @@ def get_folder_path(folder_id: FolderId, user: dict = Depends(get_current_user))
     path = [PathItem(id=str(a_id), name=names[a_id]) for a_id in ancestor_ids if a_id in names]
     path.append(PathItem(id=str(folder["_id"]), name=folder["name"]))
     return path
+
+
+def _file_size(file: UploadFile) -> int:
+    if file.size is not None:
+        return file.size
+    file.file.seek(0, 2)
+    size = file.file.tell()
+    file.file.seek(0)
+    return size
+
+
+@router.post("/folders/{folder_id}/files", response_model=FileResponse, status_code=status.HTTP_201_CREATED)
+def upload_file(folder_id: FolderId, file: UploadFile, user: dict = Depends(get_current_user)):
+    owner_id = user["id"]
+    parent_id = None
+    ancestors = []
+    if folder_id != ROOT_FOLDER:
+        parent = _find_own_folder(folder_id, owner_id)
+        parent_id = parent["_id"]
+        ancestors = parent.get("ancestors", []) + [parent_id]
+
+    try:
+        name = validate_file_name(file.filename or "")
+    except ValueError as e:
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            content={"detail": "Podaci nisu ispravni.", "errors": {"file": str(e)}},
+        )
+
+    size = _file_size(file)
+    if size > MAX_UPLOAD_SIZE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=FILE_TOO_LARGE_MESSAGE.format(limit=MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)),
+        )
+
+    if items_collection.find_one({"owner_id": owner_id, "parent_id": parent_id, "name": name, "type": "file"}):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=FILE_EXISTS_MESSAGE)
+
+    content_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    storage_key = f"{owner_id}/{uuid.uuid4().hex}"
+
+    try:
+        upload_object(storage_key, file.file, size, content_type)
+    except StorageUnavailableError:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=STORAGE_UNAVAILABLE_MESSAGE)
+
+    now = datetime.now(timezone.utc)
+    document = {
+        "name": name,
+        "type": "file",
+        "owner_id": owner_id,
+        "parent_id": parent_id,
+        "ancestors": ancestors,
+        "size": size,
+        "content_type": content_type,
+        "storage_key": storage_key,
+        "created_at": now,
+        "updated_at": now,
+    }
+
+    try:
+        result = items_collection.insert_one(document)
+    except DuplicateKeyError:
+        delete_object(storage_key)
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=FILE_EXISTS_MESSAGE)
+
+    return FileResponse(
+        id=str(result.inserted_id),
+        name=name,
+        parent_id=str(parent_id) if parent_id else None,
+        size=size,
+        content_type=content_type,
+        created_at=now,
+    )
