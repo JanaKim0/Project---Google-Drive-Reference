@@ -11,6 +11,7 @@ EMAIL_MAX_LENGTH = 254
 PASSWORD_MIN_LENGTH = 8
 PASSWORD_MAX_LENGTH = 64
 BCRYPT_MAX_BYTES = 72
+MAX_STORAGE_CHANGE_BYTES = 10 * 1024**4
 
 NAME_LABELS = {"first_name": "Ime", "last_name": "Prezime"}
 
@@ -225,3 +226,9 @@ class QuotaResponse(BaseModel):
     quota_bytes: int
     used_bytes: int
     available_bytes: int
+
+
+class StorageChangeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    size_bytes: int = Field(strict=True, ge=0, le=MAX_STORAGE_CHANGE_BYTES)
