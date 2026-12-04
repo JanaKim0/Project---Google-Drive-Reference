@@ -7,6 +7,7 @@ from bson import ObjectId
 from bson.errors import InvalidId
 from fastapi import APIRouter, Depends, HTTPException, Path, UploadFile, status
 from fastapi.responses import JSONResponse
+from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from app.auth import USERS_UNAVAILABLE_MESSAGE, get_current_user
@@ -34,8 +35,11 @@ FILE_EXISTS_MESSAGE = "Datoteka sa ovim nazivom već postoji u ovom folderu."
 FILE_TOO_LARGE_MESSAGE = "Datoteka je prevelika. Maksimalna veličina je {limit} MB."
 STORAGE_UNAVAILABLE_MESSAGE = "Skladište datoteka trenutno nije dostupno. Pokušajte kasnije."
 INSUFFICIENT_STORAGE_MESSAGE = "Nemate dovoljno slobodnog prostora za ovu datoteku."
+FILE_NOT_FOUND_MESSAGE = "Datoteka nije pronađena."
+FILE_CHANGED_MESSAGE = "Datoteka je u međuvremenu izmenjena. Pokušajte ponovo."
 
 FolderId = Annotated[str, Path(max_length=24)]
+FileId = Annotated[str, Path(max_length=24)]
 
 
 def _find_own_folder(folder_id: str, owner_id: str) -> dict:
@@ -97,7 +101,7 @@ def get_folder_content(folder_id: FolderId, user: dict = Depends(get_current_use
     items = (
         items_collection.find(
             {"owner_id": owner_id, "parent_id": parent_id},
-            {"name": 1, "type": 1, "size": 1, "created_at": 1},
+            {"name": 1, "type": 1, "size": 1, "created_at": 1, "updated_at": 1},
         )
         .sort([("type", -1), ("name", 1)])
         .limit(MAX_ITEMS_PER_FOLDER)
@@ -110,6 +114,7 @@ def get_folder_content(folder_id: FolderId, user: dict = Depends(get_current_use
             type=item["type"],
             size=item.get("size"),
             created_at=item["created_at"],
+            updated_at=item.get("updated_at", item["created_at"]),
         )
         for item in items
     ]
@@ -135,6 +140,40 @@ def get_folder_path(folder_id: FolderId, user: dict = Depends(get_current_user))
     path = [PathItem(id=str(a_id), name=names[a_id]) for a_id in ancestor_ids if a_id in names]
     path.append(PathItem(id=str(folder["_id"]), name=folder["name"]))
     return path
+
+
+def _find_own_file(file_id: str, owner_id: str) -> dict:
+    try:
+        object_id = ObjectId(file_id)
+    except InvalidId:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=FILE_NOT_FOUND_MESSAGE)
+
+    item = items_collection.find_one({"_id": object_id, "owner_id": owner_id, "type": "file"})
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=FILE_NOT_FOUND_MESSAGE)
+    return item
+
+
+def _reserve_or_raise(owner_id: str, size: int) -> None:
+    try:
+        reserve_storage(owner_id, size)
+    except InsufficientStorageError:
+        raise HTTPException(status_code=status.HTTP_507_INSUFFICIENT_STORAGE, detail=INSUFFICIENT_STORAGE_MESSAGE)
+    except UsersServiceUnavailableError:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=USERS_UNAVAILABLE_MESSAGE)
+
+
+def _file_response(item: dict) -> FileResponse:
+    return FileResponse(
+        id=str(item["_id"]),
+        name=item["name"],
+        parent_id=str(item["parent_id"]) if item.get("parent_id") else None,
+        size=item["size"],
+        content_type=item["content_type"],
+        version=item.get("version", 1),
+        created_at=item["created_at"],
+        updated_at=item.get("updated_at", item["created_at"]),
+    )
 
 
 def _file_size(file: UploadFile) -> int:
@@ -174,12 +213,7 @@ def upload_file(folder_id: FolderId, file: UploadFile, user: dict = Depends(get_
     if items_collection.find_one({"owner_id": owner_id, "parent_id": parent_id, "name": name, "type": "file"}):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=FILE_EXISTS_MESSAGE)
 
-    try:
-        reserve_storage(owner_id, size)
-    except InsufficientStorageError:
-        raise HTTPException(status_code=status.HTTP_507_INSUFFICIENT_STORAGE, detail=INSUFFICIENT_STORAGE_MESSAGE)
-    except UsersServiceUnavailableError:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=USERS_UNAVAILABLE_MESSAGE)
+    _reserve_or_raise(owner_id, size)
 
     content_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
     storage_key = f"{owner_id}/{uuid.uuid4().hex}"
@@ -200,6 +234,7 @@ def upload_file(folder_id: FolderId, file: UploadFile, user: dict = Depends(get_
         "size": size,
         "content_type": content_type,
         "storage_key": storage_key,
+        "version": 1,
         "created_at": now,
         "updated_at": now,
     }
@@ -211,11 +246,59 @@ def upload_file(folder_id: FolderId, file: UploadFile, user: dict = Depends(get_
         release_storage(owner_id, size)
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=FILE_EXISTS_MESSAGE)
 
-    return FileResponse(
-        id=str(result.inserted_id),
-        name=name,
-        parent_id=str(parent_id) if parent_id else None,
-        size=size,
-        content_type=content_type,
-        created_at=now,
+    document["_id"] = result.inserted_id
+    return _file_response(document)
+
+
+@router.post("/files/{file_id}/versions", response_model=FileResponse)
+def upload_file_version(file_id: FileId, file: UploadFile, user: dict = Depends(get_current_user)):
+    owner_id = user["id"]
+    existing = _find_own_file(file_id, owner_id)
+
+    size = _file_size(file)
+    if size > MAX_UPLOAD_SIZE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=FILE_TOO_LARGE_MESSAGE.format(limit=MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)),
+        )
+
+    size_difference = size - existing.get("size", 0)
+    if size_difference > 0:
+        _reserve_or_raise(owner_id, size_difference)
+
+    content_type = mimetypes.guess_type(existing["name"])[0] or "application/octet-stream"
+    storage_key = f"{owner_id}/{uuid.uuid4().hex}"
+
+    try:
+        upload_object(storage_key, file.file, size, content_type)
+    except StorageUnavailableError:
+        if size_difference > 0:
+            release_storage(owner_id, size_difference)
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=STORAGE_UNAVAILABLE_MESSAGE)
+
+    updated = items_collection.find_one_and_update(
+        {"_id": existing["_id"], "storage_key": existing["storage_key"]},
+        [
+            {
+                "$set": {
+                    "storage_key": storage_key,
+                    "size": size,
+                    "content_type": content_type,
+                    "updated_at": datetime.now(timezone.utc),
+                    "version": {"$add": [{"$ifNull": ["$version", 1]}, 1]},
+                }
+            }
+        ],
+        return_document=ReturnDocument.AFTER,
     )
+    if not updated:
+        delete_object(storage_key)
+        if size_difference > 0:
+            release_storage(owner_id, size_difference)
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=FILE_CHANGED_MESSAGE)
+
+    delete_object(existing["storage_key"])
+    if size_difference < 0:
+        release_storage(owner_id, -size_difference)
+
+    return _file_response(updated)
