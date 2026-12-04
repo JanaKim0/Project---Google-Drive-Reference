@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { clearToken, getToken } from '../utils/auth.js'
 
+const API_URL = import.meta.env.VITE_API_URL
 const FILES_API_URL = import.meta.env.VITE_FILES_API_URL
 const SERVER_UNAVAILABLE_MESSAGE = 'Server trenutno nije dostupan. Pokušajte kasnije.'
 const SESSION_EXPIRED_MESSAGE = 'Sesija je istekla. Prijavite se ponovo.'
@@ -26,6 +27,11 @@ function formatSize(bytes) {
     unitIndex += 1
   }
   return `${value.toFixed(1)} ${units[unitIndex]}`
+}
+
+function usagePercent(quota) {
+  if (!quota.quota_bytes) return 100
+  return Math.min(100, Math.round((quota.used_bytes / quota.quota_bytes) * 100))
 }
 
 function sendFile(url, token, file, onProgress) {
@@ -69,6 +75,7 @@ function DrivePage() {
   const [uploadProgress, setUploadProgress] = useState(null)
   const [uploadMessage, setUploadMessage] = useState('')
   const [uploadError, setUploadError] = useState('')
+  const [quota, setQuota] = useState(null)
 
   const requestKey = `${folderId}:${reloadKey}`
   const loading = result.key !== requestKey
@@ -117,6 +124,24 @@ function DrivePage() {
       active = false
     }
   }, [token, folderId, reloadKey, navigate])
+
+  useEffect(() => {
+    if (!token) return
+
+    let active = true
+    fetch(`${API_URL}/users/me/quota`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (active && data) {
+          setQuota(data)
+        }
+      })
+      .catch(() => null)
+
+    return () => {
+      active = false
+    }
+  }, [token, reloadKey])
 
   if (!token) {
     return <Navigate to="/login" replace />
@@ -178,6 +203,12 @@ function DrivePage() {
       setUploadError('Izaberite datoteku.')
       return
     }
+    if (quota && selectedFile.size > quota.available_bytes) {
+      setUploadError(
+        `Nemate dovoljno slobodnog prostora za ovu datoteku. Slobodno: ${formatSize(quota.available_bytes)}.`,
+      )
+      return
+    }
 
     setUploadProgress(0)
     try {
@@ -195,6 +226,9 @@ function DrivePage() {
       }
       if (status !== 201) {
         setUploadError(data.errors?.file || data.detail || 'Otpremanje datoteke nije uspelo.')
+        if (status === 507) {
+          setReloadKey((current) => current + 1)
+        }
         return
       }
 
@@ -214,6 +248,13 @@ function DrivePage() {
   return (
     <div>
       <h2>Moj disk</h2>
+
+      {quota && (
+        <p>
+          Iskorišćeno {formatSize(quota.used_bytes)} od {formatSize(quota.quota_bytes)}{' '}
+          <progress value={quota.used_bytes} max={quota.quota_bytes || 1} /> {usagePercent(quota)}%
+        </p>
+      )}
 
       <nav>
         <Link to="/drive">Moj disk</Link>

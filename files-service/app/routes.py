@@ -9,9 +9,10 @@ from fastapi import APIRouter, Depends, HTTPException, Path, UploadFile, status
 from fastapi.responses import JSONResponse
 from pymongo.errors import DuplicateKeyError
 
-from app.auth import get_current_user
+from app.auth import USERS_UNAVAILABLE_MESSAGE, get_current_user
 from app.config import MAX_UPLOAD_SIZE_BYTES
 from app.db import items_collection
+from app.quota import InsufficientStorageError, UsersServiceUnavailableError, release_storage, reserve_storage
 from app.schemas import (
     CreateFolderRequest,
     FileResponse,
@@ -32,6 +33,7 @@ FOLDER_EXISTS_MESSAGE = "Folder sa ovim nazivom već postoji na ovoj lokaciji."
 FILE_EXISTS_MESSAGE = "Datoteka sa ovim nazivom već postoji u ovom folderu."
 FILE_TOO_LARGE_MESSAGE = "Datoteka je prevelika. Maksimalna veličina je {limit} MB."
 STORAGE_UNAVAILABLE_MESSAGE = "Skladište datoteka trenutno nije dostupno. Pokušajte kasnije."
+INSUFFICIENT_STORAGE_MESSAGE = "Nemate dovoljno slobodnog prostora za ovu datoteku."
 
 FolderId = Annotated[str, Path(max_length=24)]
 
@@ -172,12 +174,20 @@ def upload_file(folder_id: FolderId, file: UploadFile, user: dict = Depends(get_
     if items_collection.find_one({"owner_id": owner_id, "parent_id": parent_id, "name": name, "type": "file"}):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=FILE_EXISTS_MESSAGE)
 
+    try:
+        reserve_storage(owner_id, size)
+    except InsufficientStorageError:
+        raise HTTPException(status_code=status.HTTP_507_INSUFFICIENT_STORAGE, detail=INSUFFICIENT_STORAGE_MESSAGE)
+    except UsersServiceUnavailableError:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=USERS_UNAVAILABLE_MESSAGE)
+
     content_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
     storage_key = f"{owner_id}/{uuid.uuid4().hex}"
 
     try:
         upload_object(storage_key, file.file, size, content_type)
     except StorageUnavailableError:
+        release_storage(owner_id, size)
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=STORAGE_UNAVAILABLE_MESSAGE)
 
     now = datetime.now(timezone.utc)
@@ -198,6 +208,7 @@ def upload_file(folder_id: FolderId, file: UploadFile, user: dict = Depends(get_
         result = items_collection.insert_one(document)
     except DuplicateKeyError:
         delete_object(storage_key)
+        release_storage(owner_id, size)
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=FILE_EXISTS_MESSAGE)
 
     return FileResponse(
