@@ -31,7 +31,7 @@ app = FastAPI(title="Files Service", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[FRONTEND_URL],
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PATCH"],
     allow_headers=["Content-Type", "Authorization"],
     expose_headers=["X-Total-Count"],
 )

@@ -21,6 +21,7 @@ from app.schemas import (
     FolderResponse,
     ItemResponse,
     PathItem,
+    RenameRequest,
     validate_file_name,
 )
 from app.storage import StorageUnavailableError, delete_object, upload_object
@@ -41,9 +42,12 @@ STORAGE_UNAVAILABLE_MESSAGE = "Skladište datoteka trenutno nije dostupno. Poku�
 INSUFFICIENT_STORAGE_MESSAGE = "Nemate dovoljno slobodnog prostora za ovu datoteku."
 FILE_NOT_FOUND_MESSAGE = "Datoteka nije pronađena."
 FILE_CHANGED_MESSAGE = "Datoteka je u međuvremenu izmenjena. Pokušajte ponovo."
+ITEM_NOT_FOUND_MESSAGE = "Stavka nije pronađena."
+ITEM_EXISTS_MESSAGE = "Stavka sa ovim nazivom već postoji na ovoj lokaciji."
 
 FolderId = Annotated[str, Path(max_length=24)]
 FileId = Annotated[str, Path(max_length=24)]
+ItemId = Annotated[str, Path(max_length=24)]
 
 
 def _find_own_folder(folder_id: str, owner_id: str) -> dict:
@@ -59,6 +63,18 @@ def _find_own_folder(folder_id: str, owner_id: str) -> dict:
     if not folder:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=FOLDER_NOT_FOUND_MESSAGE)
     return folder
+
+
+def _item_response(item: dict) -> ItemResponse:
+    return ItemResponse(
+        id=str(item["_id"]),
+        name=item["name"],
+        type=item["type"],
+        size=item.get("size"),
+        content_type=item.get("content_type"),
+        created_at=item["created_at"],
+        updated_at=item.get("updated_at", item["created_at"]),
+    )
 
 
 @router.post("/folders", response_model=FolderResponse, status_code=status.HTTP_201_CREATED)
@@ -130,18 +146,7 @@ def get_folder_content(
         .limit(limit)
     )
 
-    return [
-        ItemResponse(
-            id=str(item["_id"]),
-            name=item["name"],
-            type=item["type"],
-            size=item.get("size"),
-            content_type=item.get("content_type"),
-            created_at=item["created_at"],
-            updated_at=item.get("updated_at", item["created_at"]),
-        )
-        for item in items
-    ]
+    return [_item_response(item) for item in items]
 
 
 @router.get("/folders/{folder_id}/path", response_model=list[PathItem])
@@ -326,3 +331,37 @@ def upload_file_version(file_id: FileId, file: UploadFile, user: dict = Depends(
         release_storage(owner_id, -size_difference)
 
     return _file_response(updated)
+
+
+@router.patch("/items/{item_id}", response_model=ItemResponse)
+def rename_item(item_id: ItemId, data: RenameRequest, user: dict = Depends(get_current_user)):
+    owner_id = user["id"]
+    try:
+        object_id = ObjectId(item_id)
+    except InvalidId:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ITEM_NOT_FOUND_MESSAGE)
+
+    item = items_collection.find_one({"_id": object_id, "owner_id": owner_id})
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ITEM_NOT_FOUND_MESSAGE)
+
+    if item["name"] == data.name:
+        return _item_response(item)
+
+    changes = {"name": data.name, "updated_at": datetime.now(timezone.utc)}
+    if item["type"] == "file":
+        changes["content_type"] = mimetypes.guess_type(data.name)[0] or "application/octet-stream"
+
+    try:
+        updated = items_collection.find_one_and_update(
+            {"_id": object_id, "owner_id": owner_id},
+            {"$set": changes},
+            return_document=ReturnDocument.AFTER,
+        )
+    except DuplicateKeyError:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=ITEM_EXISTS_MESSAGE)
+
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ITEM_NOT_FOUND_MESSAGE)
+
+    return _item_response(updated)

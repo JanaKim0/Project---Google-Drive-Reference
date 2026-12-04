@@ -39,6 +39,26 @@ class CreateFolderRequest(BaseModel):
         return value
 
 
+class RenameRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Naziv je obavezan.")
+        if len(value) > NAME_MAX_LENGTH:
+            raise ValueError("Naziv može imati najviše 255 karaktera.")
+        if FORBIDDEN_NAME_CHARS.search(value):
+            raise ValueError("Naziv ne sme sadržati znakove / i \\.")
+        if set(value) == {"."}:
+            raise ValueError("Naziv nije dozvoljen.")
+        return value
+
+
 class FolderResponse(BaseModel):
     id: str
     name: str
