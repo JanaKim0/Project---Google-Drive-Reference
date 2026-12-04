@@ -1,13 +1,17 @@
+import secrets
+
 import jwt
 from bson import ObjectId
 from bson.errors import InvalidId
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from app.config import INTERNAL_API_KEY
 from app.db import revoked_tokens_collection, users_collection
 from app.security import decode_access_token, is_password_expired
 
 NOT_AUTHENTICATED_MESSAGE = "Niste prijavljeni ili je sesija istekla."
+INTERNAL_ACCESS_DENIED_MESSAGE = "Pristup nije dozvoljen."
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -51,3 +55,10 @@ def get_current_token(
         raise _unauthorized()
 
     return payload
+
+
+def require_internal_service(x_internal_api_key: str | None = Header(default=None)) -> None:
+    if not x_internal_api_key or not secrets.compare_digest(
+        x_internal_api_key.encode("utf-8"), INTERNAL_API_KEY.encode("utf-8")
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=INTERNAL_ACCESS_DENIED_MESSAGE)

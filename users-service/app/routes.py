@@ -4,12 +4,12 @@ from datetime import datetime, timedelta, timezone
 
 from bson import ObjectId
 from bson.errors import InvalidId
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, status
 from fastapi.responses import JSONResponse
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
-from app.auth import NOT_AUTHENTICATED_MESSAGE, get_current_token
+from app.auth import NOT_AUTHENTICATED_MESSAGE, get_current_token, require_internal_service
 from app.config import (
     DEFAULT_STORAGE_QUOTA_BYTES,
     JWT_EXPIRE_MINUTES,
@@ -37,6 +37,7 @@ from app.schemas import (
     PasswordResetRequest,
     QuotaResponse,
     RegisterRequest,
+    StorageChangeRequest,
     TokenResponse,
     UserResponse,
     VerifyOtpRequest,
@@ -85,10 +86,13 @@ PASSWORD_EXPIRED_MESSAGE = (
 )
 PASSWORD_EXPIRED_CODE = "PASSWORD_EXPIRED"
 
+INSUFFICIENT_STORAGE_MESSAGE = "Nemate dovoljno slobodnog prostora za ovu datoteku."
+
 PASSWORD_RESET_COOLDOWN = timedelta(minutes=1)
 
 OTP_FIELDS = {"otp_hash": "", "otp_expires_at": "", "otp_attempts": ""}
 PASSWORD_RESET_FIELDS = {"password_reset_token_hash": "", "password_reset_expires_at": ""}
+QUOTA_PROJECTION = {"storage_quota_bytes": 1, "storage_used_bytes": 1}
 
 
 def _log_security_event(user_id, event: str) -> None:
@@ -407,25 +411,82 @@ def get_current_user(token: dict = Depends(get_current_token)):
     )
 
 
-@router.get("/users/{user_id}/quota", response_model=QuotaResponse)
-def get_user_quota(user_id: str):
+def _quota_response(user: dict) -> QuotaResponse:
+    quota = user.get("storage_quota_bytes", 0)
+    used = user.get("storage_used_bytes", 0)
+    return QuotaResponse(quota_bytes=quota, used_bytes=used, available_bytes=max(quota - used, 0))
+
+
+def _parse_user_id(user_id: str) -> ObjectId:
     try:
-        object_id = ObjectId(user_id)
+        return ObjectId(user_id)
     except InvalidId:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=INVALID_USER_ID_MESSAGE)
 
-    user = users_collection.find_one(
+
+@router.get("/users/me/quota", response_model=QuotaResponse)
+def get_my_quota(token: dict = Depends(get_current_token)):
+    user = users_collection.find_one({"_id": ObjectId(token["sub"])}, QUOTA_PROJECTION)
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=NOT_AUTHENTICATED_MESSAGE)
+    return _quota_response(user)
+
+
+@router.post(
+    "/internal/users/{user_id}/storage/reserve",
+    response_model=QuotaResponse,
+    dependencies=[Depends(require_internal_service)],
+)
+def reserve_storage(data: StorageChangeRequest, user_id: str = Path(max_length=24)):
+    object_id = _parse_user_id(user_id)
+    user = users_collection.find_one_and_update(
+        {
+            "_id": object_id,
+            "$expr": {
+                "$lte": [
+                    {"$add": [{"$ifNull": ["$storage_used_bytes", 0]}, data.size_bytes]},
+                    {"$ifNull": ["$storage_quota_bytes", 0]},
+                ]
+            },
+        },
+        {"$inc": {"storage_used_bytes": data.size_bytes}},
+        projection=QUOTA_PROJECTION,
+        return_document=ReturnDocument.AFTER,
+    )
+    if user:
+        return _quota_response(user)
+
+    current = users_collection.find_one({"_id": object_id}, QUOTA_PROJECTION)
+    if not current:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=USER_NOT_FOUND_MESSAGE)
+
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={"detail": INSUFFICIENT_STORAGE_MESSAGE, **_quota_response(current).model_dump()},
+    )
+
+
+@router.post(
+    "/internal/users/{user_id}/storage/release",
+    response_model=QuotaResponse,
+    dependencies=[Depends(require_internal_service)],
+)
+def release_storage(data: StorageChangeRequest, user_id: str = Path(max_length=24)):
+    object_id = _parse_user_id(user_id)
+    user = users_collection.find_one_and_update(
         {"_id": object_id},
-        {"storage_quota_bytes": 1, "storage_used_bytes": 1},
+        [
+            {
+                "$set": {
+                    "storage_used_bytes": {
+                        "$max": [0, {"$subtract": [{"$ifNull": ["$storage_used_bytes", 0]}, data.size_bytes]}]
+                    }
+                }
+            }
+        ],
+        projection=QUOTA_PROJECTION,
+        return_document=ReturnDocument.AFTER,
     )
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=USER_NOT_FOUND_MESSAGE)
-
-    quota = user.get("storage_quota_bytes", 0)
-    used = user.get("storage_used_bytes", 0)
-
-    return QuotaResponse(
-        quota_bytes=quota,
-        used_bytes=used,
-        available_bytes=max(quota - used, 0),
-    )
+    return _quota_response(user)
