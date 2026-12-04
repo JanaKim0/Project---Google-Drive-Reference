@@ -33,6 +33,7 @@ app.add_middleware(
     allow_origins=[FRONTEND_URL],
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type", "Authorization"],
+    expose_headers=["X-Total-Count"],
 )
 
 app.include_router(router)

@@ -51,6 +51,7 @@ class ItemResponse(BaseModel):
     name: str
     type: str
     size: int | None = None
+    content_type: str | None = None
     created_at: datetime
     updated_at: datetime
 
