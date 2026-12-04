@@ -26,6 +26,20 @@ function validateFolderName(name) {
   return ''
 }
 
+function validateItemName(name) {
+  const value = name.trim()
+  if (!value) return 'Naziv je obavezan.'
+  if (value.length > 255) return 'Naziv može imati najviše 255 karaktera.'
+  if (FORBIDDEN_NAME_CHARS.test(value)) return 'Naziv ne sme sadržati znakove / i \\.'
+  if (/^\.+$/.test(value)) return 'Naziv nije dozvoljen.'
+  return ''
+}
+
+function selectBaseName(e, item) {
+  const dot = item.type === 'file' ? item.name.lastIndexOf('.') : -1
+  e.target.setSelectionRange(0, dot > 0 ? dot : e.target.value.length)
+}
+
 function formatSize(bytes) {
   if (bytes < 1024) return `${bytes} B`
   const units = ['KB', 'MB', 'GB', 'TB']
@@ -124,6 +138,11 @@ function DrivePage() {
   const [versionProgress, setVersionProgress] = useState(null)
   const [versionMessage, setVersionMessage] = useState('')
   const [versionError, setVersionError] = useState('')
+  const [editingId, setEditingId] = useState(null)
+  const [editName, setEditName] = useState('')
+  const [renameError, setRenameError] = useState('')
+  const [renameMessage, setRenameMessage] = useState('')
+  const [renaming, setRenaming] = useState(false)
 
   const requestKey = `${folderId}:${sort}:${order}:${reloadKey}`
   const loading = result.key !== requestKey
@@ -398,6 +417,82 @@ function DrivePage() {
     }
   }
 
+  function startRename(item) {
+    setEditingId(item.id)
+    setEditName(item.name)
+    setRenameError('')
+    setRenameMessage('')
+  }
+
+  function cancelRename() {
+    setEditingId(null)
+    setEditName('')
+    setRenameError('')
+  }
+
+  async function saveRename(item) {
+    const validationError = validateItemName(editName)
+    if (validationError) {
+      setRenameError(validationError)
+      return
+    }
+
+    const name = editName.trim()
+    if (name === item.name) {
+      cancelRename()
+      return
+    }
+
+    setRenaming(true)
+    setRenameError('')
+    try {
+      const response = await fetch(`${FILES_API_URL}/items/${encodeURIComponent(item.id)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ name }),
+      })
+      const data = await response.json().catch(() => ({}))
+
+      if (response.status === 401) {
+        clearToken()
+        navigate('/login', { replace: true, state: { message: SESSION_EXPIRED_MESSAGE } })
+        return
+      }
+      if (response.status === 404) {
+        setEditingId(null)
+        setRenameError(data.detail || 'Stavka nije pronađena.')
+        setReloadKey((current) => current + 1)
+        return
+      }
+      if (!response.ok) {
+        setRenameError(data.errors?.name || data.detail || 'Preimenovanje nije uspelo.')
+        return
+      }
+
+      setEditingId(null)
+      setEditName('')
+      setRenameMessage(`Naziv je promenjen u „${data.name}“.`)
+      setReloadKey((current) => current + 1)
+    } catch {
+      setRenameError(SERVER_UNAVAILABLE_MESSAGE)
+    } finally {
+      setRenaming(false)
+    }
+  }
+
+  function handleRenameKeyDown(e, item) {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      saveRename(item)
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      cancelRename()
+    }
+  }
+
   return (
     <div>
       <h2>Moj disk</h2>
@@ -491,7 +586,22 @@ function DrivePage() {
               {result.items.map((item) => (
                 <tr key={item.id}>
                   <td>
-                    {item.type === 'folder' ? (
+                    {editingId === item.id ? (
+                      <>
+                        {item.type === 'folder' ? '📁 ' : '📄 '}
+                        <input
+                          aria-label="Novi naziv"
+                          value={editName}
+                          onChange={(e) => setEditName(e.target.value)}
+                          onKeyDown={(e) => handleRenameKeyDown(e, item)}
+                          onFocus={(e) => selectBaseName(e, item)}
+                          maxLength={255}
+                          disabled={renaming}
+                          autoFocus
+                        />
+                        {renameError && <p style={{ color: 'red' }}>{renameError}</p>}
+                      </>
+                    ) : item.type === 'folder' ? (
                       <Link to={folderLink(item.id)}>📁 {item.name}</Link>
                     ) : (
                       <span>📄 {item.name}</span>
@@ -501,14 +611,35 @@ function DrivePage() {
                   <td>{item.size != null ? formatSize(item.size) : '—'}</td>
                   <td>{formatDateTime(item.updated_at)}</td>
                   <td>
-                    {item.type === 'file' &&
-                      (versionUploading && versionTarget?.id === item.id ? (
-                        <span>Otpremanje nove verzije... {versionProgress}%</span>
-                      ) : (
-                        <button type="button" onClick={() => handleVersionClick(item)} disabled={busy}>
-                          Nova verzija
+                    {editingId === item.id ? (
+                      <>
+                        <button type="button" onClick={() => saveRename(item)} disabled={renaming}>
+                          {renaming ? 'Čuvanje...' : 'Sačuvaj'}
+                        </button>{' '}
+                        <button type="button" onClick={cancelRename} disabled={renaming}>
+                          Otkaži
                         </button>
-                      ))}
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => startRename(item)}
+                          disabled={busy || renaming || editingId !== null}
+                        >
+                          Preimenuj
+                        </button>
+                        {item.type === 'file' && ' '}
+                        {item.type === 'file' &&
+                          (versionUploading && versionTarget?.id === item.id ? (
+                            <span>Otpremanje nove verzije... {versionProgress}%</span>
+                          ) : (
+                            <button type="button" onClick={() => handleVersionClick(item)} disabled={busy}>
+                              Nova verzija
+                            </button>
+                          ))}
+                      </>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -536,6 +667,8 @@ function DrivePage() {
       />
       {versionMessage && <p style={{ color: 'green' }}>{versionMessage}</p>}
       {versionError && <p style={{ color: 'red' }}>{versionError}</p>}
+      {renameMessage && <p style={{ color: 'green' }}>{renameMessage}</p>}
+      {!editingId && renameError && <p style={{ color: 'red' }}>{renameError}</p>}
 
       <p>
         <Link to="/">Nazad na početnu</Link>
