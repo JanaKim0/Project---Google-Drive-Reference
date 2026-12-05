@@ -45,3 +45,57 @@
   visibility: visible;
   opacity: 1;
 }
+
+
+.drive-table {
+  width: 100%;
+  margin: 12px 0;
+  border-collapse: collapse;
+  border: 1px solid #ccc;
+  font-size: 14px;
+}
+
+.drive-table th,
+.drive-table td {
+  padding: 8px 10px;
+  border: 1px solid #ddd;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.drive-table thead th {
+  background: #f2f2f2;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.drive-table thead th button {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.drive-table thead th button:hover {
+  text-decoration: underline;
+}
+
+.drive-table tbody tr:nth-child(even) {
+  background: #fafafa;
+}
+
+.drive-table tbody tr:hover {
+  background: #eef4ff;
+}
+
+.drive-table td:nth-child(3),
+.drive-table th:nth-child(3) {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.drive-table td:nth-child(4) {
+  white-space: nowrap;
+}

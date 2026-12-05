@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { clearToken, getToken } from '../utils/auth.js'
 
 const API_URL = import.meta.env.VITE_API_URL
@@ -7,6 +7,15 @@ const FILES_API_URL = import.meta.env.VITE_FILES_API_URL
 const SERVER_UNAVAILABLE_MESSAGE = 'Server trenutno nije dostupan. Pokušajte kasnije.'
 const SESSION_EXPIRED_MESSAGE = 'Sesija je istekla. Prijavite se ponovo.'
 const FORBIDDEN_NAME_CHARS = /[/\\]/
+const PAGE_SIZE = 50
+const SORT_FIELDS = ['name', 'size', 'updated_at']
+const SORT_ORDERS = ['asc', 'desc']
+const SORTABLE_COLUMNS = [
+  { field: 'name', label: 'Naziv' },
+  { field: null, label: 'Tip' },
+  { field: 'size', label: 'Veličina' },
+  { field: 'updated_at', label: 'Izmenjeno' },
+]
 
 function validateFolderName(name) {
   const value = name.trim()
@@ -44,6 +53,24 @@ function usagePercent(quota) {
   return Math.min(100, Math.round((quota.used_bytes / quota.quota_bytes) * 100))
 }
 
+function typeLabel(item) {
+  if (item.type === 'folder') return 'Folder'
+  const contentType = item.content_type || ''
+  if (contentType.startsWith('image/')) return 'Slika'
+  if (contentType === 'application/pdf') return 'PDF'
+  if (contentType.startsWith('text/')) return 'Tekst'
+  if (contentType.startsWith('video/')) return 'Video'
+  if (contentType.startsWith('audio/')) return 'Audio'
+  if (/zip|rar|7z|tar|gzip/.test(contentType)) return 'Arhiva'
+  if (/msword|officedocument|ms-excel|ms-powerpoint|opendocument/.test(contentType)) return 'Dokument'
+  return 'Datoteka'
+}
+
+function contentUrl(folderId, sort, order, offset) {
+  const params = new URLSearchParams({ sort, order, limit: String(PAGE_SIZE), offset: String(offset) })
+  return `${FILES_API_URL}/folders/${encodeURIComponent(folderId)}/content?${params}`
+}
+
 function sendFile(url, token, file, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
@@ -74,9 +101,15 @@ function sendFile(url, token, file, onProgress) {
 function DrivePage() {
   const navigate = useNavigate()
   const { folderId = 'root' } = useParams()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const sort = SORT_FIELDS.includes(searchParams.get('sort')) ? searchParams.get('sort') : 'name'
+  const order = SORT_ORDERS.includes(searchParams.get('order')) ? searchParams.get('order') : 'asc'
+  const query = searchParams.toString()
   const [token] = useState(() => getToken())
   const [reloadKey, setReloadKey] = useState(0)
-  const [result, setResult] = useState({ key: null, items: [], path: [], error: '' })
+  const [result, setResult] = useState({ key: null, items: [], total: 0, path: [], error: '' })
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [loadMoreError, setLoadMoreError] = useState('')
   const [newName, setNewName] = useState('')
   const [nameError, setNameError] = useState('')
   const [creating, setCreating] = useState(false)
@@ -92,7 +125,7 @@ function DrivePage() {
   const [versionMessage, setVersionMessage] = useState('')
   const [versionError, setVersionError] = useState('')
 
-  const requestKey = `${folderId}:${reloadKey}`
+  const requestKey = `${folderId}:${sort}:${order}:${reloadKey}`
   const loading = result.key !== requestKey
   const errorMessage = loading ? '' : result.error
   const uploading = uploadProgress !== null
@@ -103,13 +136,12 @@ function DrivePage() {
     if (!token) return
 
     let active = true
-    const key = `${folderId}:${reloadKey}`
+    const key = `${folderId}:${sort}:${order}:${reloadKey}`
     const headers = { Authorization: `Bearer ${token}` }
-    const id = encodeURIComponent(folderId)
 
     Promise.all([
-      fetch(`${FILES_API_URL}/folders/${id}/content`, { headers }),
-      fetch(`${FILES_API_URL}/folders/${id}/path`, { headers }),
+      fetch(contentUrl(folderId, sort, order, 0), { headers }),
+      fetch(`${FILES_API_URL}/folders/${encodeURIComponent(folderId)}/path`, { headers }),
     ])
       .then(async ([contentResponse, pathResponse]) => {
         if (!active) return
@@ -121,26 +153,27 @@ function DrivePage() {
         }
         if (!contentResponse.ok || !pathResponse.ok) {
           const data = await contentResponse.json().catch(() => ({}))
-          setResult({ key, items: [], path: [], error: data.detail || SERVER_UNAVAILABLE_MESSAGE })
+          setResult({ key, items: [], total: 0, path: [], error: data.detail || SERVER_UNAVAILABLE_MESSAGE })
           return
         }
 
         const items = await contentResponse.json()
         const path = await pathResponse.json()
+        const total = Number(contentResponse.headers.get('X-Total-Count')) || items.length
         if (active) {
-          setResult({ key, items, path, error: '' })
+          setResult({ key, items, total, path, error: '' })
         }
       })
       .catch(() => {
         if (active) {
-          setResult({ key, items: [], path: [], error: SERVER_UNAVAILABLE_MESSAGE })
+          setResult({ key, items: [], total: 0, path: [], error: SERVER_UNAVAILABLE_MESSAGE })
         }
       })
 
     return () => {
       active = false
     }
-  }, [token, folderId, reloadKey, navigate])
+  }, [token, folderId, sort, order, reloadKey, navigate])
 
   useEffect(() => {
     if (!token) return
@@ -162,6 +195,50 @@ function DrivePage() {
 
   if (!token) {
     return <Navigate to="/login" replace />
+  }
+
+  function folderLink(id) {
+    const path = id ? `/drive/${id}` : '/drive'
+    return `${path}${query ? `?${query}` : ''}`
+  }
+
+  function handleSort(field) {
+    const nextOrder = sort === field && order === 'asc' ? 'desc' : 'asc'
+    setLoadMoreError('')
+    setSearchParams({ sort: field, order: nextOrder })
+  }
+
+  async function handleLoadMore() {
+    setLoadingMore(true)
+    setLoadMoreError('')
+    try {
+      const response = await fetch(contentUrl(folderId, sort, order, result.items.length), {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+
+      if (response.status === 401) {
+        clearToken()
+        navigate('/login', { replace: true, state: { message: SESSION_EXPIRED_MESSAGE } })
+        return
+      }
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}))
+        setLoadMoreError(data.detail || SERVER_UNAVAILABLE_MESSAGE)
+        return
+      }
+
+      const more = await response.json()
+      const total = Number(response.headers.get('X-Total-Count'))
+      setResult((current) =>
+        current.key === requestKey
+          ? { ...current, items: [...current.items, ...more], total: total || current.total }
+          : current,
+      )
+    } catch {
+      setLoadMoreError(SERVER_UNAVAILABLE_MESSAGE)
+    } finally {
+      setLoadingMore(false)
+    }
   }
 
   async function handleCreateFolder(e) {
@@ -333,11 +410,11 @@ function DrivePage() {
       )}
 
       <nav>
-        <Link to="/drive">Moj disk</Link>
+        <Link to={folderLink(null)}>Moj disk</Link>
         {result.path.map((folder) => (
           <span key={folder.id}>
             {' / '}
-            <Link to={`/drive/${folder.id}`}>{folder.name}</Link>
+            <Link to={folderLink(folder.id)}>{folder.name}</Link>
           </span>
         ))}
       </nav>
@@ -382,28 +459,72 @@ function DrivePage() {
       {!loading && !errorMessage && result.items.length === 0 && <p>Folder je prazan.</p>}
 
       {!loading && !errorMessage && result.items.length > 0 && (
-        <ul>
-          {result.items.map((item) => (
-            <li key={item.id}>
-              {item.type === 'folder' ? (
-                <Link to={`/drive/${item.id}`}>📁 {item.name}</Link>
-              ) : (
-                <span>
-                  📄 {item.name}
-                  {item.size != null && ` — ${formatSize(item.size)}`}
-                  {` · izmenjeno ${formatDateTime(item.updated_at)} `}
-                  {versionUploading && versionTarget?.id === item.id ? (
-                    <span>Otpremanje nove verzije... {versionProgress}%</span>
-                  ) : (
-                    <button type="button" onClick={() => handleVersionClick(item)} disabled={busy}>
-                      Nova verzija
-                    </button>
-                  )}
-                </span>
-              )}
-            </li>
-          ))}
-        </ul>
+        <>
+          <table className="drive-table">
+            <thead>
+              <tr>
+                {SORTABLE_COLUMNS.map((column) => (
+                  <th
+                    key={column.label}
+                    aria-sort={
+                      column.field && column.field === sort
+                        ? order === 'asc'
+                          ? 'ascending'
+                          : 'descending'
+                        : undefined
+                    }
+                  >
+                    {column.field ? (
+                      <button type="button" onClick={() => handleSort(column.field)}>
+                        {column.label}
+                        {column.field === sort && (order === 'asc' ? ' ▲' : ' ▼')}
+                      </button>
+                    ) : (
+                      column.label
+                    )}
+                  </th>
+                ))}
+                <th aria-label="Akcije" />
+              </tr>
+            </thead>
+            <tbody>
+              {result.items.map((item) => (
+                <tr key={item.id}>
+                  <td>
+                    {item.type === 'folder' ? (
+                      <Link to={folderLink(item.id)}>📁 {item.name}</Link>
+                    ) : (
+                      <span>📄 {item.name}</span>
+                    )}
+                  </td>
+                  <td>{typeLabel(item)}</td>
+                  <td>{item.size != null ? formatSize(item.size) : '—'}</td>
+                  <td>{formatDateTime(item.updated_at)}</td>
+                  <td>
+                    {item.type === 'file' &&
+                      (versionUploading && versionTarget?.id === item.id ? (
+                        <span>Otpremanje nove verzije... {versionProgress}%</span>
+                      ) : (
+                        <button type="button" onClick={() => handleVersionClick(item)} disabled={busy}>
+                          Nova verzija
+                        </button>
+                      ))}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          <p>
+            Prikazano {result.items.length} od {result.total}{' '}
+            {result.items.length < result.total && (
+              <button type="button" onClick={handleLoadMore} disabled={loadingMore}>
+                {loadingMore ? 'Učitavanje...' : 'Učitaj još'}
+              </button>
+            )}
+          </p>
+          {loadMoreError && <p style={{ color: 'red' }}>{loadMoreError}</p>}
+        </>
       )}
 
       <input
