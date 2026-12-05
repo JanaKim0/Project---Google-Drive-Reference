@@ -7,6 +7,7 @@ import ChangePasswordPage from './pages/ChangePasswordPage.jsx'
 import ForgotPasswordPage from './pages/ForgotPasswordPage.jsx'
 import ResetPasswordPage from './pages/ResetPasswordPage.jsx'
 import DrivePage from './pages/DrivePage.jsx'
+import NotificationsPage from './pages/NotificationsPage.jsx'
 
 function App() {
   return (
@@ -22,6 +23,7 @@ function App() {
         <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/drive" element={<DrivePage />} />
         <Route path="/drive/:folderId" element={<DrivePage />} />
+        <Route path="/notifications" element={<NotificationsPage />} />
       </Routes>
     </div>
   )
