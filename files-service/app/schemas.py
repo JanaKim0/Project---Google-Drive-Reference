@@ -52,6 +52,7 @@ class ItemResponse(BaseModel):
     type: str
     size: int | None = None
     created_at: datetime
+    updated_at: datetime
 
 
 class FileResponse(BaseModel):
@@ -60,7 +61,9 @@ class FileResponse(BaseModel):
     parent_id: str | None
     size: int
     content_type: str
+    version: int
     created_at: datetime
+    updated_at: datetime
 
 
 class PathItem(BaseModel):
