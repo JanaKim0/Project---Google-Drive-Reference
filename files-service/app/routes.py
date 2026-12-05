@@ -1,13 +1,14 @@
 import mimetypes
 import uuid
 from datetime import datetime, timezone
-from typing import Annotated
+from typing import Annotated, Literal
 
 from bson import ObjectId
 from bson.errors import InvalidId
-from fastapi import APIRouter, Depends, HTTPException, Path, UploadFile, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, UploadFile, status
 from fastapi.responses import JSONResponse
-from pymongo import ReturnDocument
+from pymongo import ASCENDING, DESCENDING, ReturnDocument
+from pymongo.collation import Collation
 from pymongo.errors import DuplicateKeyError
 
 from app.auth import USERS_UNAVAILABLE_MESSAGE, get_current_user
@@ -27,7 +28,10 @@ from app.storage import StorageUnavailableError, delete_object, upload_object
 router = APIRouter()
 
 ROOT_FOLDER = "root"
-MAX_ITEMS_PER_FOLDER = 1000
+MAX_PAGE_SIZE = 200
+DEFAULT_PAGE_SIZE = 50
+MAX_OFFSET = 100_000
+NAME_COLLATION = Collation(locale="sr_Latn", strength=2)
 
 FOLDER_NOT_FOUND_MESSAGE = "Folder nije pronađen."
 FOLDER_EXISTS_MESSAGE = "Folder sa ovim nazivom već postoji na ovoj lokaciji."
@@ -92,19 +96,38 @@ def create_folder(data: CreateFolderRequest, user: dict = Depends(get_current_us
 
 
 @router.get("/folders/{folder_id}/content", response_model=list[ItemResponse])
-def get_folder_content(folder_id: FolderId, user: dict = Depends(get_current_user)):
+def get_folder_content(
+    folder_id: FolderId,
+    response: Response,
+    sort: Literal["name", "size", "updated_at"] = "name",
+    order: Literal["asc", "desc"] = "asc",
+    limit: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
+    user: dict = Depends(get_current_user),
+):
     owner_id = user["id"]
     parent_id = None
     if folder_id != ROOT_FOLDER:
         parent_id = _find_own_folder(folder_id, owner_id)["_id"]
 
+    query = {"owner_id": owner_id, "parent_id": parent_id}
+    direction = ASCENDING if order == "asc" else DESCENDING
+    sort_spec = [("type", DESCENDING), (sort, direction)]
+    if sort != "name":
+        sort_spec.append(("name", ASCENDING))
+    sort_spec.append(("_id", ASCENDING))
+
+    response.headers["X-Total-Count"] = str(items_collection.count_documents(query))
+
     items = (
         items_collection.find(
-            {"owner_id": owner_id, "parent_id": parent_id},
-            {"name": 1, "type": 1, "size": 1, "created_at": 1, "updated_at": 1},
+            query,
+            {"name": 1, "type": 1, "size": 1, "content_type": 1, "created_at": 1, "updated_at": 1},
         )
-        .sort([("type", -1), ("name", 1)])
-        .limit(MAX_ITEMS_PER_FOLDER)
+        .collation(NAME_COLLATION)
+        .sort(sort_spec)
+        .skip(offset)
+        .limit(limit)
     )
 
     return [
@@ -113,6 +136,7 @@ def get_folder_content(folder_id: FolderId, user: dict = Depends(get_current_use
             name=item["name"],
             type=item["type"],
             size=item.get("size"),
+            content_type=item.get("content_type"),
             created_at=item["created_at"],
             updated_at=item.get("updated_at", item["created_at"]),
         )
