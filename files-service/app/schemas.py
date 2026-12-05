@@ -7,6 +7,17 @@ NAME_MAX_LENGTH = 255
 FORBIDDEN_NAME_CHARS = re.compile(r"[/\\\x00-\x1f]")
 
 
+def validate_file_name(value: str) -> str:
+    value = value.replace("\\", "/").split("/")[-1].strip()
+    if not value:
+        raise ValueError("Naziv datoteke je obavezan.")
+    if len(value) > NAME_MAX_LENGTH:
+        raise ValueError("Naziv datoteke može imati najviše 255 karaktera.")
+    if FORBIDDEN_NAME_CHARS.search(value) or set(value) == {"."}:
+        raise ValueError("Naziv datoteke nije dozvoljen.")
+    return value
+
+
 class CreateFolderRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -39,6 +50,16 @@ class ItemResponse(BaseModel):
     id: str
     name: str
     type: str
+    size: int | None = None
+    created_at: datetime
+
+
+class FileResponse(BaseModel):
+    id: str
+    name: str
+    parent_id: str | None
+    size: int
+    content_type: str
     created_at: datetime
 
 
