@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { clearToken, getToken, logout } from '../utils/auth.js'
 
 const API_URL = import.meta.env.VITE_API_URL
+const NOTIFICATIONS_API_URL = import.meta.env.VITE_NOTIFICATIONS_API_URL
 
 function formatDateTime(value) {
   return new Date(value).toLocaleString('sr-Latn-RS', {
@@ -19,6 +20,7 @@ function HomePage() {
   const [token, setToken] = useState(() => getToken())
   const [user, setUser] = useState(null)
   const [loggingOut, setLoggingOut] = useState(false)
+  const [unreadCount, setUnreadCount] = useState(0)
 
   useEffect(() => {
     if (!token) {
@@ -38,6 +40,26 @@ function HomePage() {
         }
         if (response.ok) {
           setUser(await response.json())
+        }
+      })
+      .catch(() => null)
+
+    return () => {
+      active = false
+    }
+  }, [token])
+
+  useEffect(() => {
+    if (!token) {
+      return
+    }
+
+    let active = true
+    fetch(`${NOTIFICATIONS_API_URL}/notifications?limit=100`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((response) => (response.ok ? response.json() : []))
+      .then((notifications) => {
+        if (active) {
+          setUnreadCount(notifications.filter((notification) => !notification.is_read).length)
         }
       })
       .catch(() => null)
@@ -70,6 +92,11 @@ function HomePage() {
           )}
           <p>
             <Link to="/drive">Moj disk</Link>
+          </p>
+          <p>
+            <Link to="/notifications">
+              Notifikacije{unreadCount > 0 && ` (${unreadCount} ${unreadCount === 1 ? 'nova' : 'nove'})`}
+            </Link>
           </p>
           <p>
             <Link to="/change-password">Promena lozinke</Link>
