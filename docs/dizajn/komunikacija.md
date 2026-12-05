@@ -127,6 +127,132 @@ sequenceDiagram
 
 Sve što **ne zahteva trenutni odgovor** (obaveštenja, analitika, usklađivanje kvote) prebacuje se na asinhronu komunikaciju, da kvar jednog servisa ne bi blokirao ostale.
 
-## 2. Asinhrona komunikacija
+## 2. Asinhrona komunikacija (događaji)
 
-*Biće dopunjeno u zadatku 7.3.2.*
+Asinhrono se šalje sve za šta pozivalac **ne čeka odgovor**: obaveštenja, analitika i usklađivanje kopija podataka između servisa. Servis koji objavi događaj ne zna ko ga sluša, pa kvar Notifications ili Analytics servisa ne blokira rad sa datotekama.
+
+### 2.1 Izbor brokera: NATS (JetStream)
+
+| Kriterijum | NATS JetStream | RabbitMQ | Kafka |
+|---|---|---|---|
+| obrađeno na predmetu | da | ne | ne |
+| pokretanje | jedan kontejner, mala potrošnja | jedan kontejner, više konfiguracije | više komponenti, zahtevno |
+| teme sa džokerima (`files.>`) | da | delimično (topic exchange) | ne |
+| trajno čuvanje i ponovno čitanje | da (stream) | ograničeno | da |
+| grupe potrošača | da (*queue group* / durable consumer) | da | da (consumer group) |
+
+**Obrazloženje:** NATS je lagan i pokrivaju ga materijali predmeta. JetStream čuva poruke na disku, pa se poruka ne gubi ako je potrošač privremeno ugašen: kada se vrati, nastavlja od poslednje potvrđene poruke. Ponovno čitanje stream-a od početka omogućava i da se projekcije Analytics servisa izgrade iznova (*event sourcing*).
+
+### 2.2 Format poruke (zajednički omotač)
+
+Svaki događaj ima isti omotač. Analytics ga čuva **bez izmena** u kolekciji `events`, pa je `event_id` ujedno i `_id` u event store-u.
+
+| Polje | Tip | Opis |
+|---|---|---|
+| `event_id` | UUID | jedinstveni ID događaja; služi za idempotentnost i deduplikaciju (`Nats-Msg-Id`) |
+| `type` | string | tip događaja, npr. `FILE_UPLOADED` |
+| `version` | int | verzija šeme poruke, da bi se format menjao bez lomljenja potrošača |
+| `source` | string | servis koji je objavio događaj (`files`, `sharing`, `users`) |
+| `occurred_at` | datetime (UTC) | kada se događaj desio |
+| `user_id` | string | korisnik koji je izvršio akciju |
+| `item_id` | string \| null | stavka na koju se događaj odnosi |
+| `data` | object | dodatni podaci zavisno od tipa (naziv, veličina, MIME tip, primalac…) |
+
+Primer:
+
+```json
+{
+  "event_id": "7f1c2e9a-3b4d-4c55-9a10-2f6d8e1b0c77",
+  "type": "FILE_UPLOADED",
+  "version": 1,
+  "source": "files",
+  "occurred_at": "2026-12-05T14:32:10Z",
+  "user_id": "665f1a2b3c4d5e6f7a8b9c0d",
+  "item_id": "6660aa11bb22cc33dd44ee55",
+  "data": { "name": "izvestaj.pdf", "size": 48213, "content_type": "application/pdf", "parent_id": "6660aa00bb22cc33dd44ee00" }
+}
+```
+
+### 2.3 Događaji, izdavači i pretplatnici
+
+| Tema (subject) | `type` | Izdavač | Pretplatnici i šta rade |
+|---|---|---|---|
+| `users.user.registered` | `USER_REGISTERED` | Users | Sharing — kreira čvor `:User` |
+| `users.user.updated` | `USER_UPDATED` | Users | Sharing — ažurira kopije `full_name` / `owner_name` (CQRS) |
+| `files.folder.created` | `FOLDER_CREATED` | Files | Analytics — događaj u `events` |
+| `files.file.uploaded` | `FILE_UPLOADED` | Files | Analytics — `total_storage_bytes`, `files_by_type`; Notifications — `FILE_ADDED_TO_SHARED_FOLDER` korisnicima kojima je folder deljen |
+| `files.file.version_created` | `NEW_FILE_VERSION` | Files | Notifications — `NEW_FILE_VERSION`; Analytics — razlika u veličini |
+| `files.file.downloaded` | `FILE_DOWNLOADED` | Files | Analytics — `file_access_stats` (top 5 datoteka) |
+| `files.item.renamed` | `ITEM_RENAMED` | Files | Sharing — ažurira kopiju naziva na čvoru `:Item`; Analytics |
+| `files.item.deleted` | `ITEM_DELETED` | Files | Sharing — briše čvor i veze `CAN_ACCESS`; Analytics — umanjuje statistiku |
+| `files.storage.release_requested` | `STORAGE_RELEASE_REQUESTED` | Files | Users — oslobađa prostor (ponavlja se dok ne uspe) |
+| `sharing.item.shared` | `ITEM_SHARED` | Sharing | Notifications — `SHARED_WITH_YOU`; Analytics — `shared_with_me_count` |
+| `sharing.share.revoked` | `SHARE_REVOKED` | Sharing | Analytics — umanjuje `shared_with_me_count` |
+| `sharing.group.changed` | `GROUP_CHANGED` | Sharing | Analytics |
+
+Napomene:
+- Za `FILE_ADDED_TO_SHARED_FOLDER` Notifications mora da zna kome je folder deljen. Taj podatak ima samo Sharing, pa ga Notifications pita sinhrono (*planirani* interni endpoint Sharing servisa) kada primi `FILE_UPLOADED`.
+- `STORAGE_RELEASE_REQUESTED` rešava ograničenje iz odeljka 1.2: oslobađanje prostora više nije *best effort*. JetStream čuva poruku dok je Users ne obradi i potvrdi.
+
+```mermaid
+flowchart LR
+    U[Users] -->|users.*| B{{NATS JetStream}}
+    F[Files] -->|files.*| B
+    SH[Sharing] -->|sharing.*| B
+    B -->|users.*, files.item.*| SH
+    B -->|files.file.*, sharing.item.shared| N[Notifications]
+    B -->|files.>, sharing.>| A[Analytics]
+    B -->|files.storage.release_requested| U
+```
+
+### 2.4 Garancije isporuke i idempotentnost
+
+- **At-least-once:** potrošač šalje potvrdu (*ack*) tek **posle** upisa u svoju bazu. Ako padne pre potvrde, JetStream ponovo isporučuje poruku.
+- Zato isti događaj može stići **dva puta**, i potrošači moraju biti idempotentni:
+  - **Analytics** — `event_id` je `_id` u `events` (jedinstven), a projekcije pamte `last_event_id`, pa se duplikat ignoriše.
+  - **Users** — oslobađanje prostora pamti obrađene `event_id` vrednosti, da se prostor ne oslobodi dvaput.
+  - **Sharing** — operacije su po prirodi idempotentne (`MERGE` čvora, postavljanje naziva).
+  - **Notifications** — izdavač šalje `Nats-Msg-Id = event_id`, pa JetStream odbacuje duplo objavljivanje. Retki duplikat pri ponovnoj isporuci je prihvatljiv (korisnik vidi isto obaveštenje dva puta, bez gubitka podataka).
+- **Durable consumer po servisu:** svaki servis ima svog trajnog potrošača, pa svako dobija sve poruke. Više instanci istog servisa deli poruke kao *queue group*.
+- **Neuspešne poruke:** posle više pokušaja (`max_deliver`) poruka se loguje i ne blokira ostale.
+- **Redosled** je garantovan unutar jedne teme, što je dovoljno: na primer, `ITEM_RENAMED` i `ITEM_DELETED` iste stavke stižu redom.
+
+### 2.5 Bezbednost
+
+- Svaki servis se na NATS prijavljuje **sopstvenim nalogom** sa najmanjim potrebnim pravima: Files sme da objavljuje samo na `files.>`, Sharing samo na `sharing.>`, Notifications samo da čita. Tako kompromitovan servis ne može da lažira tuđe događaje.
+- Poruke **ne sadrže** tokene, lozinke ni sadržaj datoteka — samo ID-jeve i metapodatke potrebne potrošaču.
+- `user_id` u poruci postavlja izdavač iz proverenog tokena, nikad iz zahteva klijenta.
+- U produkciji veza ide preko TLS-a.
+
+### 2.6 Dijagram sekvence — deljenje stavke
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor K as Korisnik (frontend)
+    participant SH as Sharing servis
+    participant B as NATS JetStream
+    participant N as Notifications servis
+    participant A as Analytics servis
+
+    K->>SH: POST deljenje (item_id, primalac)
+    SH->>SH: provera vlasništva, upis veze CAN_ACCESS
+    SH->>B: publish sharing.item.shared (Nats-Msg-Id = event_id)
+    B-->>SH: potvrda prijema
+    SH-->>K: 201 (korisnik ne čeka obaveštenje)
+    par isporuka pretplatnicima
+        B->>N: ITEM_SHARED
+        N->>N: upis SHARED_WITH_YOU u notifications_by_user
+        N-->>B: ack
+    and
+        B->>A: ITEM_SHARED
+        A->>A: upis u events, shared_with_me_count + 1
+        A-->>B: ack
+    end
+    Note over B,A: ako je Analytics ugašen, poruka čeka u stream-u<br/>i isporučuje se kada se servis vrati
+```
+
+### 2.7 Poznata ograničenja
+
+- Događaj se objavljuje **posle** uspešnog upisa u bazu. Ako NATS u tom trenutku nije dostupan, izdavač pokušava ponovo nekoliko puta i loguje grešku. Potpuno rešenje je *transactional outbox* (događaj se upisuje u bazu zajedno sa podacima, a poseban proces ga šalje); predviđeno je kao unapređenje.
+- Podaci u Notifications i Analytics su **konačno konzistentni** (*eventual consistency*): mogu kasniti nekoliko trenutaka za Files i Sharing servisom.
