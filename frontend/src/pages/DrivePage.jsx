@@ -29,6 +29,16 @@ function formatSize(bytes) {
   return `${value.toFixed(1)} ${units[unitIndex]}`
 }
 
+function formatDateTime(value) {
+  return new Date(value).toLocaleString('sr-Latn-RS', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
 function usagePercent(quota) {
   if (!quota.quota_bytes) return 100
   return Math.min(100, Math.round((quota.used_bytes / quota.quota_bytes) * 100))
@@ -76,11 +86,18 @@ function DrivePage() {
   const [uploadMessage, setUploadMessage] = useState('')
   const [uploadError, setUploadError] = useState('')
   const [quota, setQuota] = useState(null)
+  const versionInputRef = useRef(null)
+  const [versionTarget, setVersionTarget] = useState(null)
+  const [versionProgress, setVersionProgress] = useState(null)
+  const [versionMessage, setVersionMessage] = useState('')
+  const [versionError, setVersionError] = useState('')
 
   const requestKey = `${folderId}:${reloadKey}`
   const loading = result.key !== requestKey
   const errorMessage = loading ? '' : result.error
   const uploading = uploadProgress !== null
+  const versionUploading = versionProgress !== null
+  const busy = uploading || versionUploading
 
   useEffect(() => {
     if (!token) return
@@ -245,6 +262,65 @@ function DrivePage() {
     }
   }
 
+  function handleVersionClick(item) {
+    setVersionTarget(item)
+    setVersionMessage('')
+    setVersionError('')
+    if (versionInputRef.current) {
+      versionInputRef.current.value = ''
+      versionInputRef.current.click()
+    }
+  }
+
+  async function handleVersionFileChange(e) {
+    const file = e.target.files[0]
+    const target = versionTarget
+    if (!file || !target) return
+
+    const sizeDifference = file.size - (target.size || 0)
+    if (quota && sizeDifference > quota.available_bytes) {
+      setVersionError(
+        `Nemate dovoljno slobodnog prostora za novu verziju datoteke „${target.name}“. Slobodno: ${formatSize(quota.available_bytes)}.`,
+      )
+      setVersionTarget(null)
+      return
+    }
+
+    setVersionProgress(0)
+    try {
+      const { status, data } = await sendFile(
+        `${FILES_API_URL}/files/${encodeURIComponent(target.id)}/versions`,
+        token,
+        file,
+        setVersionProgress,
+      )
+
+      if (status === 401) {
+        clearToken()
+        navigate('/login', { replace: true, state: { message: SESSION_EXPIRED_MESSAGE } })
+        return
+      }
+      if (status !== 200) {
+        setVersionError(data.detail || 'Otpremanje nove verzije nije uspelo.')
+        if (status === 507 || status === 404) {
+          setReloadKey((current) => current + 1)
+        }
+        return
+      }
+
+      setVersionMessage(`Nova verzija datoteke „${data.name}“ je otpremljena (verzija ${data.version}).`)
+      setReloadKey((current) => current + 1)
+    } catch {
+      setVersionError(SERVER_UNAVAILABLE_MESSAGE)
+    } finally {
+      setVersionProgress(null)
+      setVersionTarget(null)
+      if (versionInputRef.current) {
+        versionInputRef.current.value = ''
+      }
+    }
+  }
+
   return (
     <div>
       <h2>Moj disk</h2>
@@ -286,9 +362,9 @@ function DrivePage() {
           type="file"
           aria-label="Datoteka za otpremanje"
           onChange={handleFileChange}
-          disabled={uploading}
+          disabled={busy}
         />
-        <button type="submit" disabled={uploading || loading || Boolean(errorMessage)}>
+        <button type="submit" disabled={busy || loading || Boolean(errorMessage)}>
           {uploading ? 'Otpremanje...' : 'Otpremi'}
         </button>
         {uploading && <p>Otpremanje... {uploadProgress}%</p>}
@@ -315,12 +391,30 @@ function DrivePage() {
                 <span>
                   📄 {item.name}
                   {item.size != null && ` — ${formatSize(item.size)}`}
+                  {` · izmenjeno ${formatDateTime(item.updated_at)} `}
+                  {versionUploading && versionTarget?.id === item.id ? (
+                    <span>Otpremanje nove verzije... {versionProgress}%</span>
+                  ) : (
+                    <button type="button" onClick={() => handleVersionClick(item)} disabled={busy}>
+                      Nova verzija
+                    </button>
+                  )}
                 </span>
               )}
             </li>
           ))}
         </ul>
       )}
+
+      <input
+        ref={versionInputRef}
+        type="file"
+        hidden
+        aria-label="Nova verzija datoteke"
+        onChange={handleVersionFileChange}
+      />
+      {versionMessage && <p style={{ color: 'green' }}>{versionMessage}</p>}
+      {versionError && <p style={{ color: 'red' }}>{versionError}</p>}
 
       <p>
         <Link to="/">Nazad na početnu</Link>
