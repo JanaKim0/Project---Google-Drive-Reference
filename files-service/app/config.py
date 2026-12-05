@@ -15,3 +15,5 @@ S3_SECRET_KEY = os.environ["S3_SECRET_KEY"]
 S3_BUCKET = os.environ["S3_BUCKET"]
 S3_SECURE = os.environ["S3_SECURE"].lower() == "true"
 MAX_UPLOAD_SIZE_BYTES = int(os.environ["MAX_UPLOAD_SIZE_BYTES"])
+
+INTERNAL_API_KEY = os.environ["INTERNAL_API_KEY"]
