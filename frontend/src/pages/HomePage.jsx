@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { clearToken, getToken, logout } from '../utils/auth.js'
 
-const API_URL = import.meta.env.VITE_API_URL
-const NOTIFICATIONS_API_URL = import.meta.env.VITE_NOTIFICATIONS_API_URL
+import { API_URL, NOTIFICATIONS_API_URL } from '../config.js'
+
 
 function formatDateTime(value) {
   return new Date(value).toLocaleString('sr-Latn-RS', {

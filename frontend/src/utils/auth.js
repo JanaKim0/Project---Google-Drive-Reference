@@ -1,4 +1,4 @@
-const API_URL = import.meta.env.VITE_API_URL
+import { API_URL } from '../config.js'
 const TOKEN_KEY = 'access_token'
 const EXPIRES_AT_KEY = 'access_token_expires_at'
 

@@ -3,7 +3,7 @@ import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { clearToken, getToken } from '../utils/auth.js'
 import './NotificationsPage.css'
 
-const NOTIFICATIONS_API_URL = import.meta.env.VITE_NOTIFICATIONS_API_URL
+import { NOTIFICATIONS_API_URL } from '../config.js'
 const SESSION_EXPIRED_MESSAGE = 'Sesija je istekla. Prijavite se ponovo.'
 const SERVICE_UNAVAILABLE_MESSAGE = 'Servis za notifikacije trenutno nije dostupan. Pokušajte kasnije.'
 const TYPE_ICONS = {

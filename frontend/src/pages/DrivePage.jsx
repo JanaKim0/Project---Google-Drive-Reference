@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { clearToken, getToken } from '../utils/auth.js'
 
-const API_URL = import.meta.env.VITE_API_URL
-const FILES_API_URL = import.meta.env.VITE_FILES_API_URL
+import { API_URL, FILES_API_URL } from '../config.js'
+
 const SERVER_UNAVAILABLE_MESSAGE = 'Server trenutno nije dostupan. Pokušajte kasnije.'
 const SESSION_EXPIRED_MESSAGE = 'Sesija je istekla. Prijavite se ponovo.'
 const FORBIDDEN_NAME_CHARS = /[/\\]/
