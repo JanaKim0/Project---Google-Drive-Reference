@@ -2,11 +2,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.auth import get_current_user
-from app.config import FRONTEND_URL
 from app.db import client, ensure_indexes
 from app.routes import router
 from app.storage import ensure_bucket
@@ -27,14 +25,6 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Files Service", lifespan=lifespan)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[FRONTEND_URL],
-    allow_methods=["GET", "POST", "PATCH"],
-    allow_headers=["Content-Type", "Authorization"],
-    expose_headers=["X-Total-Count"],
-)
 
 app.include_router(router)
 

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { validateForgotPasswordForm } from '../utils/validation.js'
 
-const API_URL = import.meta.env.VITE_API_URL
+import { API_URL } from '../config.js'
 const SERVER_UNAVAILABLE_MESSAGE = 'Server trenutno nije dostupan. Pokušajte kasnije.'
 
 function ForgotPasswordPage() {

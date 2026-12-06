@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { validateLoginForm, validateOtp } from '../utils/validation.js'
 import { saveToken } from '../utils/auth.js'
 
-const API_URL = import.meta.env.VITE_API_URL
+import { API_URL } from '../config.js'
 const SERVER_UNAVAILABLE_MESSAGE = 'Server trenutno nije dostupan. Pokušajte kasnije.'
 
 async function postJson(path, body) {

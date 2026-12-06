@@ -2,10 +2,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.config import FRONTEND_URL
 from app.db import DATABASE_ERRORS, DatabaseUnavailableError, ensure_schema, get_session, shutdown
 from app.routes import router
 
@@ -26,15 +24,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Notifications Service", lifespan=lifespan)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[FRONTEND_URL],
-    allow_methods=["GET"],
-    allow_headers=["Content-Type", "Authorization"],
-)
-
 app.include_router(router)
-
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
