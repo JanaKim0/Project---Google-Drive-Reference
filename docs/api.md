@@ -1,0 +1,275 @@
+# REST API – dokumentacija
+
+Klijentska aplikacija komunicira sa sistemom isključivo preko **API Gateway-a**.
+
+- **Osnovna adresa:** `http://localhost:8000`
+- **Prefiksi:** `/api/users/...` → Users servis, `/api/files/...` → Files servis, `/api/notifications/...` → Notifications servis. Gateway uklanja prefiks pre prosleđivanja.
+- **Format:** zahtevi i odgovori su JSON (`Content-Type: application/json`), osim otpremanja datoteka (`multipart/form-data`).
+
+## 1. Opšta pravila
+
+### 1.1 Autentifikacija
+
+Endpointi označeni sa **Prijava: da** zahtevaju JWT token dobijen na `POST /api/users/login/verify`:
+
+```
+Authorization: Bearer <access_token>
+```
+
+Token važi 60 minuta (`JWT_EXPIRE_MINUTES`). Posle odjave token se poništava.
+
+### 1.2 Format grešaka
+
+Svaka greška ima polje `detail` sa porukom za korisnika:
+
+```json
+{ "detail": "Niste prijavljeni ili je sesija istekla." }
+```
+
+Greška validacije (422) dodatno sadrži poruke po poljima:
+
+```json
+{
+  "detail": "Podaci nisu ispravni.",
+  "errors": { "email": "Imejl nije u ispravnom formatu." }
+}
+```
+
+### 1.3 Zajednički odgovori
+
+| Status | Kada | Poruka |
+|---|---|---|
+| 401 | Token nedostaje, nije ispravan, istekao je ili je poništen | Niste prijavljeni ili je sesija istekla. |
+| 404 | Putanja ne postoji na Gateway-u | Putanja ne postoji. |
+| 422 | Neispravno telo zahteva ili parametri | Podaci nisu ispravni. (+ `errors`) |
+| 429 | Prekoračeno ograničenje broja zahteva (vidi 5.2) | Previše zahteva. Pokušajte ponovo za minut. |
+| 503 | Files/Notifications servis ne može da proveri token kod Users servisa | Servis za korisnike trenutno nije dostupan. Pokušajte kasnije. |
+
+## 2. Users servis – `/api/users`
+
+| Metoda | Putanja | Prijava | Opis |
+|---|---|---|---|
+| POST | `/api/users/register` | ne | Registracija |
+| POST | `/api/users/verify` | ne | Potvrda naloga (link iz imejla) |
+| POST | `/api/users/login` | ne | Prvi korak prijave – slanje OTP koda |
+| POST | `/api/users/login/verify` | ne | Drugi korak prijave – provera OTP koda |
+| POST | `/api/users/logout` | da | Odjava |
+| GET | `/api/users/users/me` | da | Podaci o prijavljenom korisniku |
+| GET | `/api/users/users/me/quota` | da | Kvota skladišta |
+| POST | `/api/users/users/me/password` | da | Promena lozinke |
+| POST | `/api/users/password-reset/request` | ne | Zahtev za resetovanje lozinke |
+| POST | `/api/users/password-reset/confirm` | ne | Postavljanje nove lozinke |
+
+### POST /api/users/register
+
+Telo:
+```json
+{
+  "first_name": "Ana",
+  "last_name": "Anić",
+  "email": "ana@example.com",
+  "password": "Lozinka1!",
+  "confirm_password": "Lozinka1!"
+}
+```
+Pravila: ime i prezime 2–50 slova; lozinka 8–64 karaktera, mora sadržati veliko slovo, malo slovo, cifru i specijalni karakter.
+
+| Status | Odgovor |
+|---|---|
+| 201 | `{ "id", "first_name", "last_name", "email" }` – poslat je imejl sa linkom za potvrdu |
+| 409 | Imejl je već registrovan. |
+| 422 | Greške po poljima |
+
+### POST /api/users/verify
+
+Telo: `{ "token": "<token iz linka>" }`
+
+| Status | Odgovor |
+|---|---|
+| 200 | `{ "message": "Nalog je uspešno potvrđen." }` |
+| 400 | Link za potvrdu nije ispravan ili je već iskorišćen. / Link za potvrdu je istekao. |
+
+### POST /api/users/login
+
+Telo: `{ "email": "...", "password": "..." }`
+
+| Status | Odgovor |
+|---|---|
+| 200 | `{ "message": "Kod za prijavu je poslat na imejl." }` – OTP kod važi 5 minuta |
+| 401 | Pogrešan imejl ili lozinka. |
+| 403 | Nalog nije potvrđen. Proverite svoj imejl. |
+| 403 | Lozinka je istekla – telo sadrži i `"code": "PASSWORD_EXPIRED"` |
+| 503 | Slanje koda nije uspelo. Pokušajte ponovo. |
+| 429 | Ograničenje broja zahteva (Gateway) |
+
+### POST /api/users/login/verify
+
+Telo: `{ "email": "...", "otp": "123456" }`
+
+| Status | Odgovor |
+|---|---|
+| 200 | `{ "access_token": "...", "token_type": "bearer", "expires_in": 3600 }` |
+| 401 | Kod nije ispravan. Preostalo pokušaja: N. / Kod nije ispravan ili je istekao. Prijavite se ponovo. |
+| 429 | Previše pogrešnih pokušaja (najviše 5) ili ograničenje broja zahteva na Gateway-u |
+
+### POST /api/users/logout
+
+Bez tela. **200** `{ "message": "Uspešno ste se odjavili." }`
+
+### GET /api/users/users/me
+
+**200**
+```json
+{
+  "id": "...", "first_name": "...", "last_name": "...", "email": "...",
+  "role": "user",
+  "password_expires_at": "2026-12-31T10:00:00Z",
+  "password_expiry_warning": false
+}
+```
+
+### GET /api/users/users/me/quota
+
+**200** `{ "quota_bytes": 1073741824, "used_bytes": 0, "available_bytes": 1073741824 }`
+
+### POST /api/users/users/me/password
+
+Telo: `{ "current_password", "new_password", "confirm_new_password" }`
+
+| Status | Odgovor |
+|---|---|
+| 200 | Lozinka je uspešno promenjena. Prijavite se ponovo. |
+| 400 | Trenutna lozinka nije ispravna. / Lozinka mora biti stara najmanje jedan dan… |
+| 422 | Greške po poljima (jačina lozinke, poklapanje, nova ≠ trenutna) |
+
+### POST /api/users/password-reset/request
+
+Telo: `{ "email": "..." }`
+
+**200** uvek isti odgovor: „Ako nalog sa ovim imejlom postoji, poslali smo link…“ – ne otkriva se da li nalog postoji. Novi link najranije posle 1 minuta; link važi 15 minuta.
+
+### POST /api/users/password-reset/confirm
+
+Telo: `{ "token", "new_password", "confirm_new_password" }`
+
+| Status | Odgovor |
+|---|---|
+| 200 | Lozinka je uspešno resetovana. Prijavite se sa novom lozinkom. |
+| 400 | Link nije ispravan ili je iskorišćen / istekao je / lozinka mlađa od jednog dana / nova lozinka ista kao trenutna |
+| 422 | Greške po poljima |
+
+## 3. Files servis – `/api/files`
+
+Svi endpointi zahtevaju prijavu. Umesto ID-ja foldera može se koristiti `root` (Moj disk).
+Korisnik vidi samo svoje stavke – tuđa ili nepostojeća stavka daje **404** (ne otkriva se da postoji).
+
+| Metoda | Putanja | Opis |
+|---|---|---|
+| POST | `/api/files/folders` | Kreiranje foldera |
+| GET | `/api/files/folders/{folder_id}/content` | Sadržaj foldera |
+| GET | `/api/files/folders/{folder_id}/path` | Putanja do foldera (breadcrumbs) |
+| POST | `/api/files/folders/{folder_id}/files` | Otpremanje datoteke |
+| POST | `/api/files/files/{file_id}/versions` | Nova verzija datoteke |
+| PATCH | `/api/files/items/{item_id}` | Preimenovanje foldera ili datoteke |
+
+### POST /api/files/folders
+
+Telo: `{ "name": "Dokumenti", "parent_id": null }` – `parent_id: null` znači Moj disk. Naziv do 255 karaktera, bez `/` i `\`.
+
+| Status | Odgovor |
+|---|---|
+| 201 | `{ "id", "name", "parent_id", "created_at" }` |
+| 404 | Folder nije pronađen. (roditelj) |
+| 409 | Folder sa ovim nazivom već postoji na ovoj lokaciji. |
+
+### GET /api/files/folders/{folder_id}/content
+
+Parametri: `sort` = `name` \| `size` \| `updated_at` (podrazumevano `name`), `order` = `asc` \| `desc`, `limit` 1–200 (podrazumevano 50), `offset` ≥ 0. Folderi su uvek pre datoteka.
+
+**200** – niz stavki; zaglavlje `X-Total-Count` sadrži ukupan broj stavki:
+```json
+[{ "id": "...", "name": "plan.pdf", "type": "file", "size": 1024,
+   "content_type": "application/pdf", "created_at": "...", "updated_at": "..." }]
+```
+**404** Folder nije pronađen.
+
+### GET /api/files/folders/{folder_id}/path
+
+**200** `[{ "id": "...", "name": "Dokumenti" }, ...]` – od najvišeg foldera do traženog; za `root` prazan niz. **404** Folder nije pronađen.
+
+### POST /api/files/folders/{folder_id}/files
+
+`multipart/form-data`, polje `file`. Najveća veličina 100 MB.
+
+| Status | Odgovor |
+|---|---|
+| 201 | `{ "id", "name", "parent_id", "size", "content_type", "version": 1, "created_at", "updated_at" }` |
+| 404 | Folder nije pronađen. |
+| 409 | Datoteka sa ovim nazivom već postoji u ovom folderu. |
+| 413 | Datoteka je prevelika. Maksimalna veličina je 100 MB. |
+| 422 | Neispravan naziv datoteke (`errors.file`) |
+| 503 | Skladište ili Users servis trenutno nije dostupan |
+| 507 | Nemate dovoljno slobodnog prostora za ovu datoteku. |
+
+### POST /api/files/files/{file_id}/versions
+
+`multipart/form-data`, polje `file`. Naziv datoteke ostaje isti, `version` se povećava za 1.
+
+| Status | Odgovor |
+|---|---|
+| 200 | Ažurirana datoteka (isti oblik kao kod otpremanja) |
+| 404 | Datoteka nije pronađena. |
+| 409 | Datoteka je u međuvremenu izmenjena. Pokušajte ponovo. |
+| 413 / 503 / 507 | Kao kod otpremanja |
+
+### PATCH /api/files/items/{item_id}
+
+Telo: `{ "name": "Novi naziv" }`
+
+| Status | Odgovor |
+|---|---|
+| 200 | Stavka (isti oblik kao u sadržaju foldera) |
+| 404 | Stavka nije pronađena. |
+| 409 | Stavka sa ovim nazivom već postoji na ovoj lokaciji. |
+
+## 4. Notifications servis – `/api/notifications`
+
+### GET /api/notifications/notifications
+
+Prijava: da. Parametar `limit` 1–100 (podrazumevano 50). Najnovije notifikacije su prve.
+
+| Status | Odgovor |
+|---|---|
+| 200 | `[{ "id", "type", "message", "is_read", "created_at" }]` |
+| 503 | Servis za notifikacije trenutno nije dostupan. Pokušajte kasnije. |
+
+## 5. Zaštita na Gateway-u
+
+### 5.1 Endpointi koji nisu javni
+
+Interni endpointi služe samo za komunikaciju između servisa i **nisu dostupni preko Gateway-a** – svaki zahtev na `/api/<servis>/internal/...` dobija **404**:
+
+| Endpoint (Users servis) | Ko ga poziva | Zaštita |
+|---|---|---|
+| `POST /internal/users/{user_id}/storage/reserve` | Files servis pre otpremanja | `X-Internal-Api-Key` |
+| `POST /internal/users/{user_id}/storage/release` | Files servis (kompenzacija, manja verzija) | `X-Internal-Api-Key` |
+
+Files servis ih poziva direktno na adresi Users servisa, ne preko Gateway-a. Detalji: `docs/dizajn/komunikacija.md`.
+
+### 5.2 Ograničenje broja zahteva
+
+Za endpointe osetljive na pogađanje lozinke i koda važi ograničenje po IP adresi: **10 zahteva u minuti, uz kratkotrajni višak od 5 zahteva**. Ograničenje je zajedničko za sve navedene endpointe.
+
+- `POST /api/users/login`
+- `POST /api/users/login/verify`
+- `POST /api/users/password-reset/request`
+- `POST /api/users/password-reset/confirm`
+
+Posle prekoračenja Gateway odgovara **429** bez prosleđivanja servisu.
+
+### 5.3 Ostalo
+
+- CORS je dozvoljen samo za `http://localhost:5173`; preflight (`OPTIONS`) obrađuje Gateway (204).
+- Zaglavlja u svim odgovorima: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`.
+- Verzija servera se ne prikazuje (`Server: nginx`).
+- Provera rada Gateway-a: `GET /health` → `{"status":"ok","service":"api-gateway"}`.
