@@ -25,8 +25,6 @@ app = FastAPI(title="Users Service", lifespan=lifespan)
 app.include_router(router)
 
 @app.exception_handler(RequestValidationError)
-
-@app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     errors = {}
     for error in exc.errors():
