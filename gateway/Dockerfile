@@ -2,7 +2,11 @@ FROM nginx:1.30-alpine
 
 ENV USERS_SERVICE_ADDRESS=users-service:8001 \
     FILES_SERVICE_ADDRESS=files-service:8002 \
-    NOTIFICATIONS_SERVICE_ADDRESS=notifications-service:8003
+    NOTIFICATIONS_SERVICE_ADDRESS=notifications-service:8003 \
+    CORS_ALLOWED_ORIGIN=http://localhost:5173 \
+    AUTH_RATE_LIMIT=10r/m \
+    AUTH_RATE_LIMIT_BURST=5 \
+    NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 
 COPY nginx.conf /etc/nginx/templates/default.conf.template
 

@@ -110,20 +110,23 @@ docker run -d --name notifications-service --network gdrive --env-file notificat
 
 ## 4. API Gateway
 
-Adrese servisa nisu zakucane u `gateway/nginx.conf`, već se zadaju promenljivama okruženja pri pokretanju. Podrazumevane vrednosti su nazivi kontejnera u mreži `gdrive`:
+Adrese servisa, dozvoljena adresa klijentske aplikacije (CORS) i ograničenje broja zahteva nisu zakucani u `gateway/nginx.conf`, već se zadaju promenljivama okruženja pri pokretanju. Podrazumevane adrese servisa su nazivi kontejnera u mreži `gdrive`:
 
 | Promenljiva | Podrazumevana vrednost |
 |---|---|
 | `USERS_SERVICE_ADDRESS` | `users-service:8001` |
 | `FILES_SERVICE_ADDRESS` | `files-service:8002` |
 | `NOTIFICATIONS_SERVICE_ADDRESS` | `notifications-service:8003` |
+| `CORS_ALLOWED_ORIGIN` | `http://localhost:5173` |
+| `AUTH_RATE_LIMIT` | `10r/m` |
+| `AUTH_RATE_LIMIT_BURST` | `5` |
 
 ```
 docker build -t gdrive-gateway ./gateway
 docker run -d --name gateway --network gdrive -p 8000:80 gdrive-gateway
 ```
 
-Gateway se pokreće posle servisa, jer pri pokretanju proverava njihove adrese.
+Gateway periodično ponovo proverava adrese servisa, pa nije potrebno restartovati ga kada se kontejner servisa ponovo napravi.
 
 Ako servisi rade lokalno (uvicorn), a ne u kontejnerima, adrese se zadaju pri pokretanju:
 
@@ -163,5 +166,5 @@ Servisi, Gateway i klijentska aplikacija imaju status `(healthy)`.
 
 ## Napomene
 
-- Ako se kontejner baze ili servisa obriše i ponovo napravi, dobija novu IP adresu u mreži. Tada treba restartovati kontejnere koji ga koriste (na primer `docker restart notifications-service` posle Cassandre, odnosno `docker restart gateway` posle servisa).
+- Ako se kontejner baze ili servisa obriše i ponovo napravi, dobija novu IP adresu u mreži. Gateway to sam prepoznaje. Ako Notifications servis ne može da se poveže sa Cassandrom posle njenog ponovnog pravljenja, treba ga restartovati (`docker restart notifications-service`).
 - Podaci se brišu samo brisanjem volume-a: `docker volume rm gdrive-mongo-data` (i ostali).
