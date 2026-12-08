@@ -1,0 +1,101 @@
+name: gdrive
+
+services:
+  mongo:
+    image: mongo:7.0.48
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+
+  cassandra:
+    image: cassandra:5.0.9
+    environment:
+      MAX_HEAP_SIZE: 512M
+      HEAP_NEWSIZE: 128M
+    ports:
+      - "9042:9042"
+    volumes:
+      - cassandra-data:/var/lib/cassandra
+
+  rustfs:
+    image: rustfs/rustfs:1.0.7
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?RUSTFS_ACCESS_KEY nije podesen u .env}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?RUSTFS_SECRET_KEY nije podesen u .env}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - rustfs-data:/data
+
+  mailpit:
+    image: axllent/mailpit:v1.34.0
+    environment:
+      MP_DATABASE: /data/mailpit.db
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+    volumes:
+      - mailpit-data:/data
+
+  users-service:
+    build: ./users-service
+    image: gdrive-users-service
+    env_file: users-service/.env.docker
+    ports:
+      - "8001:8001"
+    depends_on:
+      - mongo
+      - mailpit
+
+  files-service:
+    build: ./files-service
+    image: gdrive-files-service
+    env_file: files-service/.env.docker
+    environment:
+      S3_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?RUSTFS_ACCESS_KEY nije podesen u .env}
+      S3_SECRET_KEY: ${RUSTFS_SECRET_KEY:?RUSTFS_SECRET_KEY nije podesen u .env}
+    ports:
+      - "8002:8002"
+    depends_on:
+      - mongo
+      - rustfs
+      - users-service
+
+  notifications-service:
+    build: ./notifications-service
+    image: gdrive-notifications-service
+    env_file: notifications-service/.env.docker
+    ports:
+      - "8003:8003"
+    depends_on:
+      - cassandra
+      - users-service
+
+  gateway:
+    build: ./gateway
+    image: gdrive-gateway
+    ports:
+      - "8000:80"
+    depends_on:
+      - users-service
+      - files-service
+      - notifications-service
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: http://localhost:8000
+    image: gdrive-frontend
+    ports:
+      - "5173:80"
+    depends_on:
+      - gateway
+
+volumes:
+  mongo-data:
+  cassandra-data:
+  rustfs-data:
+  mailpit-data:
