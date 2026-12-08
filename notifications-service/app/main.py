@@ -1,9 +1,9 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-
+from app.auth import check_users_service
 from app.db import DATABASE_ERRORS, DatabaseUnavailableError, ensure_schema, get_session, shutdown
 from app.routes import router
 
@@ -47,9 +47,19 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 
 
 @app.get("/health")
-def health():
+def health(response: Response):
     try:
         get_session().execute("SELECT release_version FROM system.local")
-        return {"status": "ok", "database": "ok"}
+        database = "ok"
     except (DatabaseUnavailableError, *DATABASE_ERRORS):
-        return {"status": "ok", "database": "unavailable"}
+        database = "unavailable"
+    users_service = check_users_service()
+
+    healthy = database == "ok" and users_service == "ok"
+    if not healthy:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    return {
+        "status": "ok" if healthy else "unavailable",
+        "database": database,
+        "users_service": users_service,
+    }
