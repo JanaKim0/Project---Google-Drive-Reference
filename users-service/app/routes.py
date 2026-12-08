@@ -38,6 +38,7 @@ from app.schemas import (
     QuotaResponse,
     RegisterRequest,
     StorageChangeRequest,
+    StorageUsageRequest,
     TokenResponse,
     UserResponse,
     VerifyOtpRequest,
@@ -484,6 +485,24 @@ def release_storage(data: StorageChangeRequest, user_id: str = Path(max_length=2
                 }
             }
         ],
+        projection=QUOTA_PROJECTION,
+        return_document=ReturnDocument.AFTER,
+    )
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=USER_NOT_FOUND_MESSAGE)
+    return _quota_response(user)
+
+
+@router.put(
+    "/internal/users/{user_id}/storage/usage",
+    response_model=QuotaResponse,
+    dependencies=[Depends(require_internal_service)],
+)
+def set_storage_usage(data: StorageUsageRequest, user_id: str = Path(max_length=24)):
+    object_id = _parse_user_id(user_id)
+    user = users_collection.find_one_and_update(
+        {"_id": object_id},
+        {"$set": {"storage_used_bytes": data.used_bytes}},
         projection=QUOTA_PROJECTION,
         return_document=ReturnDocument.AFTER,
     )

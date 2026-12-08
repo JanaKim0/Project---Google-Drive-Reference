@@ -232,3 +232,9 @@ class StorageChangeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     size_bytes: int = Field(strict=True, ge=0, le=MAX_STORAGE_CHANGE_BYTES)
+
+
+class StorageUsageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    used_bytes: int = Field(strict=True, ge=0, le=MAX_STORAGE_CHANGE_BYTES)
