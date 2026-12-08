@@ -1,0 +1,121 @@
+# Pokretanje sistema u Docker kontejnerima
+
+Svaka komponenta sistema radi u zasebnom kontejneru. Kontejneri su povezani u zajedničku Docker mrežu `gdrive` i jedni druge pronalaze po nazivu kontejnera (`mongo`, `cassandra`, `users-service`...).
+
+| Komponenta | Image | Port na računaru |
+|---|---|---|
+| MongoDB | `mongo:7.0.48` | 27017 |
+| Cassandra | `cassandra:5.0.9` | 9042 |
+| RustFS (object store) | `rustfs/rustfs:1.0.7` | 9000, 9001 |
+| Mailpit (mail server) | `axllent/mailpit:v1.34.0` | 1025, 8025 |
+| Users servis | `gdrive-users-service` | 8001 |
+| Files servis | `gdrive-files-service` | 8002 |
+| Notifications servis | `gdrive-notifications-service` | 8003 |
+| API Gateway | `gdrive-gateway` | 8000 |
+| Klijentska aplikacija | `gdrive-frontend` | 5173 |
+
+Sve komande se pokreću iz korenskog foldera projekta.
+
+## 1. Mreža
+
+```
+docker network create gdrive
+```
+
+## 2. Baze podataka
+
+Za svaku bazu je navedena tačna verzija image-a i imenovani volume, tako da podaci ostaju sačuvani i kada se kontejner obriše i ponovo napravi.
+
+```
+docker run -d --name mongo --network gdrive -p 27017:27017 -v gdrive-mongo-data:/data/db mongo:7.0.48
+```
+
+```
+docker run -d --name cassandra --network gdrive -p 9042:9042 -e MAX_HEAP_SIZE=512M -e HEAP_NEWSIZE=128M -v gdrive-cassandra-data:/var/lib/cassandra cassandra:5.0.9
+```
+
+```
+docker run -d --name rustfs --network gdrive -p 9000:9000 -p 9001:9001 -e RUSTFS_ACCESS_KEY=<korisnik> -e RUSTFS_SECRET_KEY=<lozinka> -v gdrive-rustfs-data:/data rustfs/rustfs:1.0.7
+```
+
+```
+docker run -d --name mailpit --network gdrive -p 1025:1025 -p 8025:8025 -e MP_DATABASE=/data/mailpit.db -v gdrive-mailpit-data:/data axllent/mailpit:v1.34.0
+```
+
+`RUSTFS_ACCESS_KEY` i `RUSTFS_SECRET_KEY` moraju biti isti kao `S3_ACCESS_KEY` i `S3_SECRET_KEY` u `files-service/.env.docker`.
+
+Cassandri je potrebno oko minut da se pokrene.
+
+## 3. Servisi
+
+Konfiguracija se ne nalazi u image-u, već se prosleđuje pri pokretanju preko `--env-file`. U svakom servisu se napravi lokalni fajl `.env.docker` na osnovu `.env.docker.example` i u njega se upišu pravi tajni ključevi. Fajl `.env.docker` se ne čuva u git-u. `INTERNAL_API_KEY` mora biti isti u Users i Files servisu.
+
+```
+docker build -t gdrive-users-service ./users-service
+docker build -t gdrive-files-service ./files-service
+docker build -t gdrive-notifications-service ./notifications-service
+```
+
+```
+docker run -d --name users-service --network gdrive --env-file users-service/.env.docker -p 8001:8001 gdrive-users-service
+docker run -d --name files-service --network gdrive --env-file files-service/.env.docker -p 8002:8002 gdrive-files-service
+docker run -d --name notifications-service --network gdrive --env-file notifications-service/.env.docker -p 8003:8003 gdrive-notifications-service
+```
+
+## 4. API Gateway
+
+Adrese servisa nisu zakucane u `gateway/nginx.conf`, već se zadaju promenljivama okruženja pri pokretanju. Podrazumevane vrednosti su nazivi kontejnera u mreži `gdrive`:
+
+| Promenljiva | Podrazumevana vrednost |
+|---|---|
+| `USERS_SERVICE_ADDRESS` | `users-service:8001` |
+| `FILES_SERVICE_ADDRESS` | `files-service:8002` |
+| `NOTIFICATIONS_SERVICE_ADDRESS` | `notifications-service:8003` |
+
+```
+docker build -t gdrive-gateway ./gateway
+docker run -d --name gateway --network gdrive -p 8000:80 gdrive-gateway
+```
+
+Gateway se pokreće posle servisa, jer pri pokretanju proverava njihove adrese.
+
+Ako servisi rade lokalno (uvicorn), a ne u kontejnerima, adrese se zadaju pri pokretanju:
+
+```
+docker run -d --name gateway -p 8000:80 -e USERS_SERVICE_ADDRESS=host.docker.internal:8001 -e FILES_SERVICE_ADDRESS=host.docker.internal:8002 -e NOTIFICATIONS_SERVICE_ADDRESS=host.docker.internal:8003 gdrive-gateway
+```
+
+## 5. Klijentska aplikacija
+
+Image se pravi u dve faze: prvo se React aplikacija izgradi (`npm run build`), a zatim nginx služi gotove statičke fajlove. Adresa Gateway-a se zadaje pri izgradnji kao build parametar `VITE_API_URL` (podrazumevano `http://localhost:8000`).
+
+```
+docker build -t gdrive-frontend ./frontend
+docker run -d --name frontend --network gdrive -p 5173:80 gdrive-frontend
+```
+
+Sa drugom adresom Gateway-a:
+
+```
+docker build --build-arg VITE_API_URL=http://localhost:8000 -t gdrive-frontend ./frontend
+```
+
+Aplikacija je dostupna na `http://localhost:5173` (ovu adresu Gateway dozvoljava u CORS podešavanju).
+
+## 6. Provera
+
+```
+docker ps
+```
+
+Servisi, Gateway i klijentska aplikacija imaju status `(healthy)`.
+
+- Gateway: `http://localhost:8000/health`
+- Klijentska aplikacija: `http://localhost:5173`
+- Mailpit (pristigli imejlovi): `http://localhost:8025`
+- RustFS konzola: `http://localhost:9001`
+
+## Napomene
+
+- Ako se kontejner baze ili servisa obriše i ponovo napravi, dobija novu IP adresu u mreži. Tada treba restartovati kontejnere koji ga koriste (na primer `docker restart notifications-service` posle Cassandre, odnosno `docker restart gateway` posle servisa).
+- Podaci se brišu samo brisanjem volume-a: `docker volume rm gdrive-mongo-data` (i ostali).
