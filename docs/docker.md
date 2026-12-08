@@ -16,6 +16,52 @@ Svaka komponenta sistema radi u zasebnom kontejneru. Kontejneri su povezani u za
 
 Sve komande se pokreću iz korenskog foldera projekta.
 
+## Pokretanje preko Docker Compose-a
+
+Ceo sistem se može pokrenuti jednom komandom pomoću `docker-compose.yml` u korenu projekta.
+
+### Priprema
+
+- U korenu projekta napraviti lokalni fajl `.env` na osnovu `.env.example` i upisati pristupne podatke za RustFS. Docker Compose ih prosleđuje i RustFS-u i Files servisu.
+- U svakom servisu napraviti lokalni fajl `.env.docker` na osnovu `.env.docker.example` (videti odeljak 3).
+
+Fajlovi `.env` i `.env.docker` se ne čuvaju u git-u.
+
+### Pokretanje i zaustavljanje
+
+```
+docker compose up -d --build
+```
+
+Komponente se pokreću redom: prvo baze podataka, zatim servisi (tek kada su baze spremne), pa Gateway (kada su servisi spremni) i na kraju klijentska aplikacija. Prvo pokretanje traje nekoliko minuta, najduže se čeka Cassandra.
+
+```
+docker compose ps
+```
+
+Sve komponente treba da imaju status `(healthy)`. Ako neki kontejner prestane da radi, Docker ga automatski ponovo pokreće.
+
+```
+docker compose logs users-service
+docker compose down
+```
+
+`docker compose down` zaustavlja i briše kontejnere, a podaci ostaju sačuvani u volume-ima. Za brisanje i podataka:
+
+```
+docker compose down -v
+```
+
+Posle izmene koda servisa ili klijentske aplikacije ponovo se pokreće `docker compose up -d --build`.
+
+### Test notifikacije
+
+```
+docker compose exec notifications-service python -m app.seed <id_korisnika>
+```
+
+Ispod je opisano pokretanje svake komponente kao zasebnog kontejnera, bez Docker Compose-a.
+
 ## 1. Mreža
 
 ```
