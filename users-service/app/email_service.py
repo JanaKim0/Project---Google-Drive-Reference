@@ -9,6 +9,7 @@ from app.config import (
     SMTP_FROM,
     SMTP_HOST,
     SMTP_PORT,
+    SMTP_TIMEOUT_SECONDS,
 )
 
 
@@ -19,7 +20,7 @@ def _send_email(to_email: str, subject: str, body: str) -> None:
     message["To"] = to_email
     message.set_content(body)
 
-    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=10) as smtp:
+    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=SMTP_TIMEOUT_SECONDS) as smtp:
         smtp.send_message(message)
 
 

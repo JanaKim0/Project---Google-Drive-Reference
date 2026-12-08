@@ -6,7 +6,12 @@ from cassandra import OperationTimedOut, RequestExecutionException
 from cassandra.cluster import Cluster, NoHostAvailable, Session
 from cassandra.query import PreparedStatement
 
-from app.config import CASSANDRA_HOSTS, CASSANDRA_KEYSPACE, CASSANDRA_PORT
+from app.config import (
+    CASSANDRA_CONNECT_TIMEOUT_SECONDS,
+    CASSANDRA_HOSTS,
+    CASSANDRA_KEYSPACE,
+    CASSANDRA_PORT,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +55,7 @@ def get_session() -> Session:
         if _session is not None:
             return _session
 
-        cluster = Cluster(CASSANDRA_HOSTS, port=CASSANDRA_PORT, connect_timeout=5)
+        cluster = Cluster(CASSANDRA_HOSTS, port=CASSANDRA_PORT, connect_timeout=CASSANDRA_CONNECT_TIMEOUT_SECONDS)
         try:
             session = cluster.connect()
             session.execute(CREATE_KEYSPACE)
