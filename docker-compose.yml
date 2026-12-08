@@ -3,13 +3,21 @@ name: gdrive
 services:
   mongo:
     image: mongo:7.0.48
+    restart: unless-stopped
     ports:
       - "27017:27017"
     volumes:
       - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
   cassandra:
     image: cassandra:5.0.9
+    restart: unless-stopped
     environment:
       MAX_HEAP_SIZE: 512M
       HEAP_NEWSIZE: 128M
@@ -17,9 +25,16 @@ services:
       - "9042:9042"
     volumes:
       - cassandra-data:/var/lib/cassandra
+    healthcheck:
+      test: ["CMD", "cqlsh", "-e", "SELECT release_version FROM system.local"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
 
   rustfs:
     image: rustfs/rustfs:1.0.7
+    restart: unless-stopped
     environment:
       RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?RUSTFS_ACCESS_KEY nije podesen u .env}
       RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?RUSTFS_SECRET_KEY nije podesen u .env}
@@ -28,9 +43,16 @@ services:
       - "9001:9001"
     volumes:
       - rustfs-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:9000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   mailpit:
     image: axllent/mailpit:v1.34.0
+    restart: unless-stopped
     environment:
       MP_DATABASE: /data/mailpit.db
     ports:
@@ -42,16 +64,20 @@ services:
   users-service:
     build: ./users-service
     image: gdrive-users-service
+    restart: unless-stopped
     env_file: users-service/.env.docker
     ports:
       - "8001:8001"
     depends_on:
-      - mongo
-      - mailpit
+      mongo:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
 
   files-service:
     build: ./files-service
     image: gdrive-files-service
+    restart: unless-stopped
     env_file: files-service/.env.docker
     environment:
       S3_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?RUSTFS_ACCESS_KEY nije podesen u .env}
@@ -59,29 +85,39 @@ services:
     ports:
       - "8002:8002"
     depends_on:
-      - mongo
-      - rustfs
-      - users-service
+      mongo:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+      users-service:
+        condition: service_healthy
 
   notifications-service:
     build: ./notifications-service
     image: gdrive-notifications-service
+    restart: unless-stopped
     env_file: notifications-service/.env.docker
     ports:
       - "8003:8003"
     depends_on:
-      - cassandra
-      - users-service
+      cassandra:
+        condition: service_healthy
+      users-service:
+        condition: service_healthy
 
   gateway:
     build: ./gateway
     image: gdrive-gateway
+    restart: unless-stopped
     ports:
       - "8000:80"
     depends_on:
-      - users-service
-      - files-service
-      - notifications-service
+      users-service:
+        condition: service_healthy
+      files-service:
+        condition: service_healthy
+      notifications-service:
+        condition: service_healthy
 
   frontend:
     build:
@@ -89,10 +125,12 @@ services:
       args:
         VITE_API_URL: http://localhost:8000
     image: gdrive-frontend
+    restart: unless-stopped
     ports:
       - "5173:80"
     depends_on:
-      - gateway
+      gateway:
+        condition: service_healthy
 
 volumes:
   mongo-data:
