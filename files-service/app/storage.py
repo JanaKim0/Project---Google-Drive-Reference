@@ -5,7 +5,15 @@ import urllib3
 from minio import Minio
 from minio.error import S3Error
 
-from app.config import S3_ACCESS_KEY, S3_BUCKET, S3_ENDPOINT, S3_SECRET_KEY, S3_SECURE
+from app.config import (
+    S3_ACCESS_KEY,
+    S3_BUCKET,
+    S3_CONNECT_TIMEOUT_SECONDS,
+    S3_ENDPOINT,
+    S3_READ_TIMEOUT_SECONDS,
+    S3_SECRET_KEY,
+    S3_SECURE,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +25,7 @@ s3_client = Minio(
     secret_key=S3_SECRET_KEY,
     secure=S3_SECURE,
     http_client=urllib3.PoolManager(
-        timeout=urllib3.Timeout(connect=3, read=60),
+        timeout=urllib3.Timeout(connect=S3_CONNECT_TIMEOUT_SECONDS, read=S3_READ_TIMEOUT_SECONDS),
         retries=urllib3.Retry(total=1, backoff_factor=0.2),
     ),
 )
