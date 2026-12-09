@@ -14,7 +14,13 @@ from pymongo.errors import DuplicateKeyError
 from app.auth import USERS_UNAVAILABLE_MESSAGE, get_current_user
 from app.config import MAX_UPLOAD_SIZE_BYTES
 from app.db import items_collection
-from app.quota import InsufficientStorageError, UsersServiceUnavailableError, release_storage, reserve_storage
+from app.quota import (
+    InsufficientStorageError,
+    UsersServiceUnavailableError,
+    release_storage,
+    reserve_storage,
+    sync_storage_if_pending,
+)
 from app.schemas import (
     CreateFolderRequest,
     FileResponse,
@@ -224,6 +230,8 @@ def upload_file(folder_id: FolderId, file: UploadFile, user: dict = Depends(get_
         parent_id = parent["_id"]
         ancestors = parent.get("ancestors", []) + [parent_id]
 
+    sync_storage_if_pending(owner_id)
+
     try:
         name = validate_file_name(file.filename or "")
     except ValueError as e:
@@ -283,6 +291,7 @@ def upload_file(folder_id: FolderId, file: UploadFile, user: dict = Depends(get_
 def upload_file_version(file_id: FileId, file: UploadFile, user: dict = Depends(get_current_user)):
     owner_id = user["id"]
     existing = _find_own_file(file_id, owner_id)
+    sync_storage_if_pending(owner_id)
 
     size = _file_size(file)
     if size > MAX_UPLOAD_SIZE_BYTES:
