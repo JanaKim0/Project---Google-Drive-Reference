@@ -1,3 +1,11 @@
+"""Sinhrona komunikacija sa Users servisom.
+
+Files i Notifications servis koriste isti modul: jedan deljeni HTTP klijent
+(ponovno korišćenje konekcija), isti timeout i ista obrada grešaka.
+- Users odgovori 401          -> korisniku 401
+- greška mreže, timeout, bilo koji drugi status
+  ili neispravan odgovor       -> korisniku 503 (fail closed)
+"""
 import logging
 
 import httpx
@@ -23,6 +31,10 @@ def _unauthorized() -> HTTPException:
     )
 
 
+def _users_unavailable() -> HTTPException:
+    return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=USERS_UNAVAILABLE_MESSAGE)
+
+
 def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> dict:
@@ -36,17 +48,21 @@ def get_current_user(
         )
     except httpx.HTTPError:
         logger.warning("Users servis nije dostupan pri proveri tokena.")
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=USERS_UNAVAILABLE_MESSAGE)
+        raise _users_unavailable()
 
     if response.status_code == status.HTTP_401_UNAUTHORIZED:
         raise _unauthorized()
 
     if response.status_code != status.HTTP_200_OK:
         logger.warning("Neočekivan odgovor Users servisa: %s", response.status_code)
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=USERS_UNAVAILABLE_MESSAGE)
+        raise _users_unavailable()
 
-    user = response.json()
-    return {"id": user["id"], "role": user["role"]}
+    try:
+        user = response.json()
+        return {"id": str(user["id"]), "role": str(user["role"])}
+    except (ValueError, KeyError, TypeError):
+        logger.warning("Users servis je vratio neispravan odgovor pri proveri tokena.")
+        raise _users_unavailable()
 
 
 def check_users_service() -> str:
