@@ -13,6 +13,8 @@ Sinhroni poziv se koristi kada pozivalac **ne može da nastavi bez odgovora**: m
 | Frontend | Users, Files, Notifications | javni REST endpointi | rad korisnika | JWT (`Authorization: Bearer`) |
 | Files | Users | `GET /users/me` | provera tokena (introspekcija) | token korisnika |
 | Notifications | Users | `GET /users/me` | provera tokena (introspekcija) | token korisnika |
+| Files | Users | `GET /health` | provera spremnosti Users servisa (u sopstvenom `/health`) | – |
+| Notifications | Users | `GET /health` | provera spremnosti Users servisa (u sopstvenom `/health`) | – |
 | Files | Users | `POST /internal/users/{user_id}/storage/reserve` | rezervacija prostora pre otpremanja | `X-Internal-Api-Key` |
 | Files | Users | `POST /internal/users/{user_id}/storage/release` | oslobađanje prostora | `X-Internal-Api-Key` |
 | Files | Users | `PUT /internal/users/{user_id}/storage/usage` | usklađivanje zauzeća sa stvarnim stanjem | `X-Internal-Api-Key` |
@@ -20,13 +22,15 @@ Sinhroni poziv se koristi kada pozivalac **ne može da nastavi bez odgovora**: m
 | Sharing *(planirano)* | Files | provera vlasništva stavke | samo vlasnik može da deli | `X-Internal-Api-Key` |
 | Files *(planirano)* | Sharing | provera prava pristupa deljenoj stavci | pristup tuđim datotekama | `X-Internal-Api-Key` |
 
+Sve veze bez oznake *(planirano)* su implementirane. Veze sa Sharing servisom uvode se zajedno sa deljenjem (E-15) i koristiće isti način rada (deljeni klijent, timeout, `X-Internal-Api-Key`).
+
 ```mermaid
 flowchart LR
     FE[Frontend] -->|JWT| U[Users servis]
     FE -->|JWT| F[Files servis]
     FE -->|JWT| N[Notifications servis]
-    F -->|GET /users/me| U
-    N -->|GET /users/me| U
+    F -->|GET /users/me, /health| U
+    N -->|GET /users/me, /health| U
     F -->|reserve / release / usage<br/>X-Internal-Api-Key| U
     F -->|S3 API| S[(RustFS)]
     SH[Sharing servis] -.->|planirano| F
@@ -44,7 +48,19 @@ Files i Notifications ne proveravaju JWT sami, već ga prosleđuju Users servisu
 | `200 {id, role, ...}` | nastavlja obradu; koristi samo `id` i `role` |
 | `401` | `401 Niste prijavljeni ili je sesija istekla.` |
 | bilo koji drugi status | `503 Servis za korisnike trenutno nije dostupan.` |
+| `200`, ali neispravno telo (nije JSON, nema `id` / `role`) | `503` |
 | greška mreže / timeout | `503` |
+
+#### `GET /health` — provera spremnosti
+
+Files i Notifications u svom `/health` proveravaju sopstvenu bazu i sinhrono pozivaju `GET /health` Users servisa. Users vraća `503` ako mu baza nije dostupna.
+
+| Stanje | Odgovor `/health` |
+|---|---|
+| baza i Users servis rade | `200 {"status": "ok", "database": "ok", "users_service": "ok"}` |
+| baza ili Users servis ne rade | `503 {"status": "unavailable", ...}` sa oznakom šta ne radi |
+
+Docker healthcheck na osnovu `503` označava kontejner kao `unhealthy`, a `depends_on: service_healthy` pri pokretanju čeka da zavisnosti budu zaista spremne.
 
 #### `POST /internal/users/{user_id}/storage/reserve`
 
@@ -84,6 +100,7 @@ Ograničenje: ako isti korisnik **istovremeno** otprema drugu datoteku, zbir ne 
 ### 1.3 Vreme čekanja i otkazi
 
 - **Timeout:** `USERS_SERVICE_TIMEOUT_SECONDS=3`. Bez ograničenja bi spor Users servis zauzeo sve radne niti Files servisa.
+- **Isti način poziva u oba servisa:** Files i Notifications koriste isti modul `app/auth.py` – jedan deljeni `httpx` klijent po servisu, isti timeout iz konfiguracije i istu obradu grešaka (`401` se prosleđuje, sve ostalo je `503`).
 - **Fail closed:** ako Users ne odgovara, zahtev se **odbija** (`503`), a ne propušta bez provere tokena. Bezbednost je važnija od dostupnosti.
 - **Bez automatskog ponavljanja za `reserve`:** operacija nije idempotentna — ponovni poziv posle timeout-a mogao bi da rezerviše prostor dva puta.
 - **Usklađivanje umesto ponavljanja `release`:** neuspelo oslobađanje se ne ponavlja, već se beleži i kasnije ispravlja idempotentnim postavljanjem tačne vrednosti (`storage/usage`).
