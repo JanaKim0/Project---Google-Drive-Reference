@@ -47,3 +47,12 @@ def get_current_user(
 
     user = response.json()
     return {"id": user["id"], "role": user["role"]}
+
+
+def check_users_service() -> str:
+    """Sinhrono proverava da li je Users servis spreman (koristi se u /health)."""
+    try:
+        response = users_client.get("/health")
+    except httpx.HTTPError:
+        return "unavailable"
+    return "ok" if response.status_code == status.HTTP_200_OK else "unavailable"

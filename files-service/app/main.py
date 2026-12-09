@@ -1,10 +1,10 @@
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Request, status
+from fastapi import Depends, FastAPI, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from app.auth import get_current_user
+from app.auth import check_users_service, get_current_user
 from app.db import client, ensure_indexes
 from app.routes import router
 from app.storage import ensure_bucket
@@ -50,12 +50,22 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 
 
 @app.get("/health")
-def health():
+def health(response: Response):
     try:
         client.admin.command("ping")
-        return {"status": "ok", "database": "ok"}
+        database = "ok"
     except Exception:
-        return {"status": "ok", "database": "unavailable"}
+        database = "unavailable"
+    users_service = check_users_service()
+
+    healthy = database == "ok" and users_service == "ok"
+    if not healthy:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    return {
+        "status": "ok" if healthy else "unavailable",
+        "database": database,
+        "users_service": users_service,
+    }
 
 
 @app.get("/whoami")
