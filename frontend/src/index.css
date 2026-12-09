@@ -1,3 +1,192 @@
+/* ===== Boje i osnovne vrednosti (zelena tema) ===== */
+:root {
+  --color-bg: #eaf4ec;
+  --color-surface: #ffffff;
+  --color-surface-soft: #f4f9f5;
+  --color-border: #cfe3d3;
+  --color-text: #1f2d24;
+  --color-muted: #5d7064;
+
+  --color-primary: #3f7d55;
+  --color-primary-hover: #336947;
+  --color-primary-active: #29573a;
+  --color-primary-light: #e3f1e6;
+  --color-focus: rgba(63, 125, 85, 0.3);
+
+  --radius: 12px;
+  --radius-small: 8px;
+}
+
+/* ===== Osnova stranice ===== */
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: system-ui, 'Segoe UI', Roboto, Arial, sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.app {
+  max-width: 980px;
+  margin: 24px auto;
+  overflow: hidden;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  box-shadow: 0 4px 18px rgba(31, 45, 36, 0.08);
+}
+
+/* Zaglavlje sa pozadinskom slikom */
+.app-header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 150px;
+  padding: 0 16px;
+  background: url('/header-bg.webp') center / cover no-repeat;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.app-title {
+  margin: 0;
+  padding: 8px 24px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.75);
+  font-size: 1.7rem;
+}
+
+.app-title a {
+  color: var(--color-primary-active);
+  text-decoration: none;
+}
+
+.app-content {
+  padding: 24px 32px 32px;
+}
+
+/* ===== Tekst i linkovi ===== */
+h2 {
+  margin-top: 0;
+  color: var(--color-primary-active);
+}
+
+p {
+  margin: 0.6em 0;
+}
+
+a {
+  color: var(--color-primary);
+  font-weight: 500;
+}
+
+a:hover {
+  color: var(--color-primary-active);
+}
+
+/* ===== Dugmad ===== */
+button {
+  margin: 4px 6px 4px 0;
+  padding: 8px 18px;
+  border: none;
+  border-radius: 999px;
+  background: var(--color-primary);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+button:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+}
+
+button:active:not(:disabled) {
+  background: var(--color-primary-active);
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+button:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* ===== Forme ===== */
+form > div {
+  margin-bottom: 14px;
+}
+
+label {
+  display: inline-block;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+input:not([type='file']):not([type='checkbox']):not([type='radio']),
+select,
+textarea {
+  max-width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-small);
+  background: #fff;
+  color: var(--color-text);
+  font: inherit;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--color-primary);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--color-focus);
+}
+
+input[type='file'] {
+  font: inherit;
+}
+
+input[type='file']::file-selector-button {
+  margin-right: 10px;
+  padding: 6px 14px;
+  border: 1px solid var(--color-primary);
+  border-radius: 999px;
+  background: var(--color-primary-light);
+  color: var(--color-primary-active);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+input[type='file']::file-selector-button:hover {
+  background: var(--color-border);
+}
+
+progress {
+  width: 180px;
+  height: 10px;
+  vertical-align: middle;
+  accent-color: var(--color-primary);
+}
+
+/* Putanja foldera (Moj disk / ...) */
+nav {
+  margin: 12px 0;
+  padding: 8px 14px;
+  border-radius: var(--radius-small);
+  background: var(--color-surface-soft);
+}
+
+/* ===== Pomoć uz polje (?) ===== */
 .field-row {
   display: flex;
   align-items: center;
@@ -11,9 +200,9 @@
   justify-content: center;
   width: 18px;
   height: 18px;
-  border: 1.5px solid #666;
+  border: 1.5px solid var(--color-muted);
   border-radius: 50%;
-  color: #666;
+  color: var(--color-muted);
   font-size: 12px;
   font-weight: bold;
   cursor: help;
@@ -31,7 +220,7 @@
   max-width: 260px;
   padding: 6px 10px;
   border-radius: 6px;
-  background: #333;
+  background: var(--color-text);
   color: #fff;
   font-size: 12px;
   font-weight: normal;
@@ -46,35 +235,46 @@
   opacity: 1;
 }
 
-
+/* ===== Tabela sadržaja foldera ===== */
 .drive-table {
   width: 100%;
   margin: 12px 0;
-  border-collapse: collapse;
-  border: 1px solid #ccc;
+  overflow: hidden;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
   font-size: 14px;
 }
 
 .drive-table th,
 .drive-table td {
   padding: 8px 10px;
-  border: 1px solid #ddd;
+  border-bottom: 1px solid var(--color-border);
   text-align: left;
   vertical-align: middle;
 }
 
+.drive-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
 .drive-table thead th {
-  background: #f2f2f2;
+  background: var(--color-primary-light);
+  color: var(--color-primary-active);
   font-weight: 600;
   white-space: nowrap;
 }
 
-.drive-table thead th button {
+.drive-table thead th button,
+.drive-table thead th button:hover:not(:disabled) {
+  margin: 0;
   padding: 0;
   border: none;
+  border-radius: 0;
   background: none;
-  font: inherit;
   color: inherit;
+  font: inherit;
   cursor: pointer;
 }
 
@@ -82,12 +282,17 @@
   text-decoration: underline;
 }
 
+.drive-table td button {
+  padding: 4px 12px;
+  font-size: 13px;
+}
+
 .drive-table tbody tr:nth-child(even) {
-  background: #fafafa;
+  background: var(--color-surface-soft);
 }
 
 .drive-table tbody tr:hover {
-  background: #eef4ff;
+  background: var(--color-primary-light);
 }
 
 .drive-table td:nth-child(3),
