@@ -15,6 +15,7 @@ Sinhroni poziv se koristi kada pozivalac **ne može da nastavi bez odgovora**: m
 | Notifications | Users | `GET /users/me` | provera tokena (introspekcija) | token korisnika |
 | Files | Users | `POST /internal/users/{user_id}/storage/reserve` | rezervacija prostora pre otpremanja | `X-Internal-Api-Key` |
 | Files | Users | `POST /internal/users/{user_id}/storage/release` | oslobađanje prostora | `X-Internal-Api-Key` |
+| Files | Users | `PUT /internal/users/{user_id}/storage/usage` | usklađivanje zauzeća sa stvarnim stanjem | `X-Internal-Api-Key` |
 | Files | RustFS | S3 API (`put_object`, `remove_object`) | čuvanje sadržaja datoteka | access/secret ključ |
 | Sharing *(planirano)* | Files | provera vlasništva stavke | samo vlasnik može da deli | `X-Internal-Api-Key` |
 | Files *(planirano)* | Sharing | provera prava pristupa deljenoj stavci | pristup tuđim datotekama | `X-Internal-Api-Key` |
@@ -26,7 +27,7 @@ flowchart LR
     FE -->|JWT| N[Notifications servis]
     F -->|GET /users/me| U
     N -->|GET /users/me| U
-    F -->|reserve / release<br/>X-Internal-Api-Key| U
+    F -->|reserve / release / usage<br/>X-Internal-Api-Key| U
     F -->|S3 API| S[(RustFS)]
     SH[Sharing servis] -.->|planirano| F
     F -.->|planirano| SH
@@ -62,13 +63,30 @@ Files i Notifications ne proveravaju JWT sami, već ga prosleđuju Users servisu
 
 - Telo: `{"size_bytes": <broj>}`; vrednost nikad ne pada ispod 0 (`$max`).
 - Poziva se pri kompenzaciji (neuspelo otpremanje) i kada nova verzija datoteke ima manju veličinu.
-- Greška se samo **loguje** (*best effort*), jer je glavna operacija već završena ili poništena. Poznato ograničenje: ako Users tada ne radi, zauzeće ostaje veće od stvarnog. Rešenje je predviđeno u asinhronom delu (odeljak 2).
+- Ako poziv ne uspe, glavna operacija se ne prekida (već je završena ili poništena), a Files servis beleži korisnika u kolekciju `storage_sync_pending`. Zauzeće se ispravlja pri sledećem otpremanju (vidi `PUT .../storage/usage`).
+
+#### `PUT /internal/users/{user_id}/storage/usage`
+
+- Telo: `{"used_bytes": <broj>}` – postavlja **tačnu** vrednost zauzeća, ne menja je za razliku.
+- Files servis ga poziva na početku otpremanja datoteke ili nove verzije, **samo ako** za korisnika postoji oznaka u `storage_sync_pending`. Vrednost je zbir veličina svih datoteka korisnika u Files bazi (`$group` + `$sum`).
+- Operacija je **idempotentna**: ponovni poziv daje isti rezultat, pa je bezbedno ponavljati je dok ne uspe (za razliku od `release`, čije bi ponavljanje oslobodilo prostor dva puta).
+- Oznaka se briše tek posle uspešnog odgovora, i to samo ako u međuvremenu nije zabeležen novi neuspeh. Ako Users nije dostupan, oznaka ostaje za sledeći pokušaj.
+
+| Odgovor | Značenje |
+|---|---|
+| `200` | zauzeće postavljeno, oznaka se briše |
+| `403` | pogrešan ili nedostaje interni ključ |
+| `404` | korisnik ne postoji |
+| `422` | neispravna vrednost (negativan broj, tekst) |
+
+Ograničenje: ako isti korisnik **istovremeno** otprema drugu datoteku, zbir ne uključuje datoteku koja još nije upisana, pa zauzeće može biti privremeno manje od stvarnog. Odstupanje je malo i ispravlja se sledećim usklađivanjem.
 
 ### 1.3 Vreme čekanja i otkazi
 
 - **Timeout:** `USERS_SERVICE_TIMEOUT_SECONDS=3`. Bez ograničenja bi spor Users servis zauzeo sve radne niti Files servisa.
 - **Fail closed:** ako Users ne odgovara, zahtev se **odbija** (`503`), a ne propušta bez provere tokena. Bezbednost je važnija od dostupnosti.
 - **Bez automatskog ponavljanja za `reserve`:** operacija nije idempotentna — ponovni poziv posle timeout-a mogao bi da rezerviše prostor dva puta.
+- **Usklađivanje umesto ponavljanja `release`:** neuspelo oslobađanje se ne ponavlja, već se beleži i kasnije ispravlja idempotentnim postavljanjem tačne vrednosti (`storage/usage`).
 - **Interni endpointi** su zaštićeni ključem `X-Internal-Api-Key`, koji se poredi sa `secrets.compare_digest` (zaštita od *timing* napada). Korisnički JWT nije dovoljan za njih.
 - **Kompenzacija:** otpremanje ima tri koraka (rezervacija → RustFS → MongoDB). Ako neki korak ne uspe, prethodni se poništavaju obrnutim redom (`remove_object`, `release`).
 
@@ -94,6 +112,10 @@ sequenceDiagram
         F-->>K: 503
     end
     U-->>F: 200 {id, role}
+    opt ranije oslobađanje nije uspelo (oznaka u storage_sync_pending)
+        F->>M: zbir veličina datoteka korisnika
+        F->>U: PUT /internal/users/{id}/storage/usage (used_bytes)
+    end
     F->>F: provera foldera, naziva, veličine i duplikata
     F->>U: POST /internal/users/{id}/storage/reserve (size_bytes)
     alt nema dovoljno prostora
@@ -192,7 +214,7 @@ Primer:
 
 Napomene:
 - Za `FILE_ADDED_TO_SHARED_FOLDER` Notifications mora da zna kome je folder deljen. Taj podatak ima samo Sharing, pa ga Notifications pita sinhrono (*planirani* interni endpoint Sharing servisa) kada primi `FILE_UPLOADED`.
-- `STORAGE_RELEASE_REQUESTED` rešava ograničenje iz odeljka 1.2: oslobađanje prostora više nije *best effort*. JetStream čuva poruku dok je Users ne obradi i potvrdi.
+- `STORAGE_RELEASE_REQUESTED` je potpuno rešenje za neuspelo oslobađanje: JetStream čuva poruku dok je Users ne obradi i potvrdi. Do uvođenja brokera ovo ograničenje je ublaženo sinhronim usklađivanjem (odeljak 1.2, `storage/usage`).
 
 ```mermaid
 flowchart LR
@@ -254,5 +276,5 @@ sequenceDiagram
 
 ### 2.7 Poznata ograničenja
 
-- Događaj se objavljuje **posle** uspešnog upisa u bazu. Ako NATS u tom trenutku nije dostupan, izdavač pokušava ponovo nekoliko puta i loguje grešku. Potpuno rešenje je *transactional outbox* (događaj se upisuje u bazu zajedno sa podacima, a poseban proces ga šalje); predviđeno je kao unapređenje.
+- Događaj se objavljuje **posle** uspešnog upisa u bazu. Ako NATS u tom trenutku nije dostupan, izdavač pokušava ponovo nekoliko puta i loguje grešku. Potpuno rešenje je *transactional outbox* (događaj se upisuje u bazu zajedno sa podacima, a poseban proces ga šalje); predviđeno je kao unapređenje. Isti princip (zabeleži u bazu, obradi kasnije) već se koristi za usklađivanje zauzeća skladišta (`storage_sync_pending`).
 - Podaci u Notifications i Analytics su **konačno konzistentni** (*eventual consistency*): mogu kasniti nekoliko trenutaka za Files i Sharing servisom.
