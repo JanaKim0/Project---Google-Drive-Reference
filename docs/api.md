@@ -53,6 +53,8 @@ Greška validacije (422) dodatno sadrži poruke po poljima:
 | POST | `/api/users/verify` | ne | Potvrda naloga (link iz imejla) |
 | POST | `/api/users/login` | ne | Prvi korak prijave – slanje OTP koda |
 | POST | `/api/users/login/verify` | ne | Drugi korak prijave – provera OTP koda |
+| POST | `/api/users/login/magic-link/request` | ne | Zahtev za magični link za prijavu |
+| POST | `/api/users/login/magic-link/verify` | ne | Prijava putem magičnog linka |
 | POST | `/api/users/logout` | da | Odjava |
 | GET | `/api/users/users/me` | da | Podaci o prijavljenom korisniku |
 | GET | `/api/users/users/me/quota` | da | Kvota skladišta |
@@ -111,6 +113,24 @@ Telo: `{ "email": "...", "otp": "123456" }`
 | 200 | `{ "access_token": "...", "token_type": "bearer", "expires_in": 3600 }` |
 | 401 | Kod nije ispravan. Preostalo pokušaja: N. / Kod nije ispravan ili je istekao. Prijavite se ponovo. |
 | 429 | Previše pogrešnih pokušaja (najviše 5) ili ograničenje broja zahteva na Gateway-u |
+
+### POST /api/users/login/magic-link/request
+
+Telo: `{ "email": "..." }`
+
+**200** uvek isti odgovor: „Ako potvrđen nalog sa ovim imejlom postoji, poslali smo link za prijavu.“ – ne otkriva se da li nalog postoji. Novi link najranije posle 1 minuta; link važi 15 minuta i može se iskoristiti samo jednom.
+
+### POST /api/users/login/magic-link/verify
+
+Telo: `{ "token": "..." }` (token iz linka u imejlu)
+
+| Status | Odgovor |
+|---|---|
+| 200 | `{ "access_token": "...", "token_type": "bearer", "expires_in": 3600 }` – bez OTP koda, jer link stiže na imejl korisnika |
+| 401 | Link za prijavu nije ispravan, istekao je ili je već iskorišćen. Zatražite novi. |
+| 403 | Lozinka je istekla – `{ "detail": "...", "code": "PASSWORD_EXPIRED" }`, prijava je onemogućena i putem magičnog linka |
+| 429 | Ograničenje broja zahteva na Gateway-u |
+
 
 ### POST /api/users/logout
 
@@ -262,6 +282,8 @@ Za endpointe osetljive na pogađanje lozinke i koda važi ograničenje po IP adr
 
 - `POST /api/users/login`
 - `POST /api/users/login/verify`
+- `POST /api/users/login/magic-link/request`
+- `POST /api/users/login/magic-link/verify`
 - `POST /api/users/password-reset/request`
 - `POST /api/users/password-reset/confirm`
 

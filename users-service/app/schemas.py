@@ -165,6 +165,17 @@ class PasswordResetRequest(BaseModel):
         return validate_email_value(value)
 
 
+class MagicLinkRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str) -> str:
+        return validate_email_value(value)
+
+
 class PasswordResetConfirmRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

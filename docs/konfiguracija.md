@@ -44,6 +44,7 @@ Vrednosti tajnih parametara se nikada ne ispisuju. U Docker-u se poruka vidi kom
 | `PASSWORD_MAX_AGE_MINUTES` | rok važenja lozinke | `86400` (60 dana) | ceo broj ≥ 1 |
 | `PASSWORD_EXPIRY_WARNING_MINUTES` | koliko ranije se prikazuje upozorenje o isteku | `10080` (7 dana) | ceo broj ≥ 0, manji od `PASSWORD_MAX_AGE_MINUTES` |
 | `PASSWORD_RESET_EXPIRE_MINUTES` | trajanje linka za resetovanje lozinke | `15` | ceo broj ≥ 1 |
+| `MAGIC_LINK_EXPIRE_MINUTES` | trajanje magičnog linka za prijavu | `15` | ceo broj ≥ 1 |
 | 🔒 `JWT_SECRET` | ključ za potpisivanje JWT tokena | – | najmanje 32 karaktera (HS256 zahteva ključ od 256 bita) |
 | `JWT_ALGORITHM` | algoritam potpisa | `HS256` | samo `HS256`, `HS384`, `HS512` |
 | `JWT_EXPIRE_MINUTES` | trajanje tokena posle prijave | `60` | ceo broj ≥ 1 |
