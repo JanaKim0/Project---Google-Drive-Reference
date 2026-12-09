@@ -199,6 +199,9 @@ function LoginPage() {
         <Link to="/forgot-password">Zaboravili ste lozinku?</Link>
       </p>
 
+      <p>
+        <Link to="/magic-link">Prijavite se putem linka na imejl</Link>
+      </p>
 
       <p>
         Nemate nalog? <Link to="/register">Registrujte se</Link>
