@@ -249,3 +249,34 @@ class StorageUsageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     used_bytes: int = Field(strict=True, ge=0, le=MAX_STORAGE_CHANGE_BYTES)
+
+
+
+
+class QuotaIncreaseRequestCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    requested_quota_bytes: int
+
+    @field_validator("requested_quota_bytes", mode="before")
+    @classmethod
+    def validate_requested_quota(cls, value):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError("Željena kvota mora biti ceo broj.")
+        if value < 1 or value > MAX_STORAGE_CHANGE_BYTES:
+            raise ValueError("Željena kvota nije u dozvoljenom opsegu.")
+        return value
+
+
+class QuotaIncreaseRequestResponse(BaseModel):
+    id: str
+    current_quota_bytes: int
+    requested_quota_bytes: int
+    status: str
+    created_at: datetime
+    resolved_at: datetime | None = None
+
+
+class QuotaIncreaseRequestListResponse(BaseModel):
+    max_quota_bytes: int
+    requests: list[QuotaIncreaseRequestResponse]

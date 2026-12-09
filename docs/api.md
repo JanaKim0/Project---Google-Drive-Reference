@@ -58,6 +58,8 @@ Greška validacije (422) dodatno sadrži poruke po poljima:
 | POST | `/api/users/logout` | da | Odjava |
 | GET | `/api/users/users/me` | da | Podaci o prijavljenom korisniku |
 | GET | `/api/users/users/me/quota` | da | Kvota skladišta |
+| POST | `/api/users/users/me/quota-requests` | da | Zahtev za povećanje kvote |
+| GET | `/api/users/users/me/quota-requests` | da | Sopstveni zahtevi za povećanje kvote |
 | POST | `/api/users/users/me/password` | da | Promena lozinke |
 | POST | `/api/users/password-reset/request` | ne | Zahtev za resetovanje lozinke |
 | POST | `/api/users/password-reset/confirm` | ne | Postavljanje nove lozinke |
@@ -151,6 +153,24 @@ Bez tela. **200** `{ "message": "Uspešno ste se odjavili." }`
 ### GET /api/users/users/me/quota
 
 **200** `{ "quota_bytes": 1073741824, "used_bytes": 0, "available_bytes": 1073741824 }`
+
+
+### POST /api/users/users/me/quota-requests
+
+Telo: `{ "requested_quota_bytes": 5368709120 }`
+
+| Status | Odgovor |
+|---|---|
+| 201 | `{ "id", "current_quota_bytes", "requested_quota_bytes", "status": "PENDING", "created_at", "resolved_at": null }` |
+| 400 | Željena kvota mora biti veća od trenutne / Najveća kvota koja se može zatražiti je N GB. |
+| 409 | Već imate zahtev za povećanje kvote koji čeka na odobrenje. |
+| 422 | Greške po poljima (vrednost nije ceo broj, nedozvoljeno polje) |
+
+Korisnik može imati najviše jedan zahtev sa statusom `PENDING`; to obezbeđuje i jedinstveni indeks u bazi.
+
+### GET /api/users/users/me/quota-requests
+
+**200** `{ "max_quota_bytes": 10737418240, "requests": [ ... ] }` – poslednjih 20 zahteva prijavljenog korisnika, najnoviji prvi. Status je `PENDING`, `APPROVED` ili `REJECTED`.
 
 ### POST /api/users/users/me/password
 

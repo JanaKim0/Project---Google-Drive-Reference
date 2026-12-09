@@ -94,6 +94,9 @@ function HomePage() {
             <Link to="/drive">Moj disk</Link>
           </p>
           <p>
+            <Link to="/quota">Kvota skladišta</Link>
+          </p>
+          <p>
             <Link to="/notifications">
               Notifikacije{unreadCount > 0 && ` (${unreadCount} ${unreadCount === 1 ? 'nova' : 'nove'})`}
             </Link>

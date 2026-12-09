@@ -500,7 +500,8 @@ function DrivePage() {
       {quota && (
         <p>
           Iskorišćeno {formatSize(quota.used_bytes)} od {formatSize(quota.quota_bytes)}{' '}
-          <progress value={quota.used_bytes} max={quota.quota_bytes || 1} /> {usagePercent(quota)}%
+          <progress value={quota.used_bytes} max={quota.quota_bytes || 1} /> {usagePercent(quota)}%{' '}
+          <Link to="/quota">Zatražite više prostora</Link>
         </p>
       )}
 
