@@ -1,5 +1,4 @@
 import logging
-import re
 import threading
 
 from cassandra import OperationTimedOut, RequestExecutionException
@@ -14,9 +13,6 @@ from app.config import (
 )
 
 logger = logging.getLogger(__name__)
-
-if not re.fullmatch(r"[a-z_][a-z0-9_]{0,47}", CASSANDRA_KEYSPACE):
-    raise RuntimeError("CASSANDRA_KEYSPACE sme sadržati samo mala slova, cifre i donju crtu.")
 
 DATABASE_ERRORS = (NoHostAvailable, OperationTimedOut, RequestExecutionException)
 
