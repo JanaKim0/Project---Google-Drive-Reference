@@ -6,6 +6,8 @@ import LoginPage from './pages/LoginPage.jsx'
 import ChangePasswordPage from './pages/ChangePasswordPage.jsx'
 import ForgotPasswordPage from './pages/ForgotPasswordPage.jsx'
 import ResetPasswordPage from './pages/ResetPasswordPage.jsx'
+import MagicLinkRequestPage from './pages/MagicLinkRequestPage.jsx'
+import MagicLoginPage from './pages/MagicLoginPage.jsx'
 import DrivePage from './pages/DrivePage.jsx'
 import NotificationsPage from './pages/NotificationsPage.jsx'
 
@@ -26,6 +28,8 @@ function App() {
           <Route path="/change-password" element={<ChangePasswordPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
+          <Route path="/magic-link" element={<MagicLinkRequestPage />} />
+          <Route path="/magic-login" element={<MagicLoginPage />} />
           <Route path="/drive" element={<DrivePage />} />
           <Route path="/drive/:folderId" element={<DrivePage />} />
           <Route path="/notifications" element={<NotificationsPage />} />

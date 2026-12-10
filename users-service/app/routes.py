@@ -13,6 +13,7 @@ from app.auth import NOT_AUTHENTICATED_MESSAGE, get_current_token, require_inter
 from app.config import (
     DEFAULT_STORAGE_QUOTA_BYTES,
     JWT_EXPIRE_MINUTES,
+    MAGIC_LINK_EXPIRE_MINUTES,
     OTP_EXPIRE_MINUTES,
     OTP_MAX_ATTEMPTS,
     PASSWORD_EXPIRY_WARNING_MINUTES,
@@ -23,6 +24,7 @@ from app.config import (
 )
 from app.db import audit_log_collection, revoked_tokens_collection, users_collection
 from app.email_service import (
+    send_magic_link_email,
     send_otp_email,
     send_password_expired_email,
     send_password_reset_email,
@@ -32,6 +34,7 @@ from app.schemas import (
     ChangePasswordRequest,
     CurrentUserResponse,
     LoginRequest,
+    MagicLinkRequest,
     MessageResponse,
     PasswordResetConfirmRequest,
     PasswordResetRequest,
@@ -86,13 +89,17 @@ PASSWORD_EXPIRED_MESSAGE = (
     "Postavite novu lozinku putem opcije „Zaboravili ste lozinku?“."
 )
 PASSWORD_EXPIRED_CODE = "PASSWORD_EXPIRED"
+MAGIC_LINK_REQUESTED_MESSAGE = "Ako potvrđen nalog sa ovim imejlom postoji, poslali smo link za prijavu."
+INVALID_MAGIC_LINK_MESSAGE = "Link za prijavu nije ispravan, istekao je ili je već iskorišćen. Zatražite novi."
 
 INSUFFICIENT_STORAGE_MESSAGE = "Nemate dovoljno slobodnog prostora za ovu datoteku."
 
 PASSWORD_RESET_COOLDOWN = timedelta(minutes=1)
+MAGIC_LINK_COOLDOWN = timedelta(minutes=1)
 
 OTP_FIELDS = {"otp_hash": "", "otp_expires_at": "", "otp_attempts": ""}
 PASSWORD_RESET_FIELDS = {"password_reset_token_hash": "", "password_reset_expires_at": ""}
+MAGIC_LINK_FIELDS = {"magic_link_token_hash": "", "magic_link_expires_at": ""}
 QUOTA_PROJECTION = {"storage_quota_bytes": 1, "storage_used_bytes": 1}
 
 
@@ -264,6 +271,70 @@ def verify_login_otp(data: VerifyOtpRequest):
     if result.modified_count == 0:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=INVALID_OTP_MESSAGE)
 
+    access_token = create_access_token(str(user["_id"]), user.get("role", "user"))
+    return TokenResponse(access_token=access_token, expires_in=JWT_EXPIRE_MINUTES * 60)
+
+
+def _send_magic_link_email_safely(user_id, email: str, first_name: str, token: str) -> None:
+    try:
+        send_magic_link_email(email, first_name, token)
+    except (smtplib.SMTPException, OSError):
+        logger.warning("Slanje magičnog linka nije uspelo za korisnika %s", user_id)
+
+
+@router.post("/login/magic-link/request", response_model=MessageResponse)
+def request_magic_link(data: MagicLinkRequest, background_tasks: BackgroundTasks):
+    now = datetime.now(timezone.utc)
+    token = generate_token()
+
+    user = users_collection.find_one_and_update(
+        {
+            "email": data.email,
+            "is_verified": True,
+            "$or": [
+                {"magic_link_requested_at": {"$exists": False}},
+                {"magic_link_requested_at": {"$lt": now - MAGIC_LINK_COOLDOWN}},
+            ],
+        },
+        {
+            "$set": {
+                "magic_link_token_hash": hash_token(token),
+                "magic_link_expires_at": now + timedelta(minutes=MAGIC_LINK_EXPIRE_MINUTES),
+                "magic_link_requested_at": now,
+            }
+        },
+        projection={"email": 1, "first_name": 1},
+    )
+
+    if user:
+        _log_security_event(user["_id"], "MAGIC_LINK_REQUESTED")
+        background_tasks.add_task(
+            _send_magic_link_email_safely, user["_id"], user["email"], user["first_name"], token
+        )
+
+    return MessageResponse(message=MAGIC_LINK_REQUESTED_MESSAGE)
+
+
+@router.post("/login/magic-link/verify", response_model=TokenResponse)
+def verify_magic_link(data: VerifyRequest, background_tasks: BackgroundTasks):
+    user = users_collection.find_one_and_update(
+        {"magic_link_token_hash": hash_token(data.token)},
+        {"$unset": MAGIC_LINK_FIELDS},
+    )
+    if not user or user["magic_link_expires_at"] < datetime.now(timezone.utc):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=INVALID_MAGIC_LINK_MESSAGE)
+
+    if is_password_expired(user.get("password_changed_at")):
+        if _lock_expired_account(user):
+            background_tasks.add_task(
+                _send_password_expired_email_safely, user["_id"], user["email"], user["first_name"]
+            )
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={"detail": PASSWORD_EXPIRED_MESSAGE, "code": PASSWORD_EXPIRED_CODE},
+        )
+
+    _log_security_event(user["_id"], "LOGIN_MAGIC_LINK")
     access_token = create_access_token(str(user["_id"]), user.get("role", "user"))
     return TokenResponse(access_token=access_token, expires_in=JWT_EXPIRE_MINUTES * 60)
 
