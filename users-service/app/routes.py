@@ -14,6 +14,7 @@ from app.config import (
     DEFAULT_STORAGE_QUOTA_BYTES,
     JWT_EXPIRE_MINUTES,
     MAGIC_LINK_EXPIRE_MINUTES,
+    MAX_STORAGE_QUOTA_BYTES,
     OTP_EXPIRE_MINUTES,
     OTP_MAX_ATTEMPTS,
     PASSWORD_EXPIRY_WARNING_MINUTES,
@@ -22,7 +23,12 @@ from app.config import (
     PASSWORD_RESET_EXPIRE_MINUTES,
     VERIFICATION_TOKEN_EXPIRE_MINUTES,
 )
-from app.db import audit_log_collection, revoked_tokens_collection, users_collection
+from app.db import (
+    audit_log_collection,
+    quota_requests_collection,
+    revoked_tokens_collection,
+    users_collection,
+)
 from app.email_service import (
     send_magic_link_email,
     send_otp_email,
@@ -38,6 +44,9 @@ from app.schemas import (
     MessageResponse,
     PasswordResetConfirmRequest,
     PasswordResetRequest,
+    QuotaIncreaseRequestCreate,
+    QuotaIncreaseRequestListResponse,
+    QuotaIncreaseRequestResponse,
     QuotaResponse,
     RegisterRequest,
     StorageChangeRequest,
@@ -93,6 +102,11 @@ MAGIC_LINK_REQUESTED_MESSAGE = "Ako potvrđen nalog sa ovim imejlom postoji, pos
 INVALID_MAGIC_LINK_MESSAGE = "Link za prijavu nije ispravan, istekao je ili je već iskorišćen. Zatražite novi."
 
 INSUFFICIENT_STORAGE_MESSAGE = "Nemate dovoljno slobodnog prostora za ovu datoteku."
+QUOTA_NOT_LARGER_MESSAGE = "Željena kvota mora biti veća od trenutne."
+QUOTA_ABOVE_MAX_MESSAGE = "Najveća kvota koja se može zatražiti je {max_gb} GB."
+QUOTA_REQUEST_PENDING_MESSAGE = "Već imate zahtev za povećanje kvote koji čeka na odobrenje."
+QUOTA_REQUEST_STATUS_PENDING = "PENDING"
+QUOTA_REQUEST_LIST_LIMIT = 20
 
 PASSWORD_RESET_COOLDOWN = timedelta(minutes=1)
 MAGIC_LINK_COOLDOWN = timedelta(minutes=1)
@@ -502,6 +516,76 @@ def get_my_quota(token: dict = Depends(get_current_token)):
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=NOT_AUTHENTICATED_MESSAGE)
     return _quota_response(user)
+
+
+def _format_gb(size_bytes: int) -> str:
+    return f"{size_bytes / 1024**3:g}"
+
+
+def _quota_request_response(request: dict) -> QuotaIncreaseRequestResponse:
+    return QuotaIncreaseRequestResponse(
+        id=str(request["_id"]),
+        current_quota_bytes=request["current_quota_bytes"],
+        requested_quota_bytes=request["requested_quota_bytes"],
+        status=request["status"],
+        created_at=request["created_at"],
+        resolved_at=request.get("resolved_at"),
+    )
+
+
+@router.post(
+    "/users/me/quota-requests",
+    response_model=QuotaIncreaseRequestResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_quota_request(data: QuotaIncreaseRequestCreate, token: dict = Depends(get_current_token)):
+    user = users_collection.find_one({"_id": ObjectId(token["sub"])}, QUOTA_PROJECTION)
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=NOT_AUTHENTICATED_MESSAGE)
+
+    current_quota = user.get("storage_quota_bytes", 0)
+    if data.requested_quota_bytes <= current_quota:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=QUOTA_NOT_LARGER_MESSAGE)
+    if data.requested_quota_bytes > MAX_STORAGE_QUOTA_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=QUOTA_ABOVE_MAX_MESSAGE.format(max_gb=_format_gb(MAX_STORAGE_QUOTA_BYTES)),
+        )
+
+    user_id = str(user["_id"])
+    if quota_requests_collection.find_one({"user_id": user_id, "status": QUOTA_REQUEST_STATUS_PENDING}, {"_id": 1}):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=QUOTA_REQUEST_PENDING_MESSAGE)
+
+    request = {
+        "user_id": user_id,
+        "current_quota_bytes": current_quota,
+        "requested_quota_bytes": data.requested_quota_bytes,
+        "status": QUOTA_REQUEST_STATUS_PENDING,
+        "created_at": datetime.now(timezone.utc),
+        "resolved_at": None,
+    }
+    try:
+        request["_id"] = quota_requests_collection.insert_one(request).inserted_id
+    except DuplicateKeyError:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=QUOTA_REQUEST_PENDING_MESSAGE)
+
+    _log_security_event(user["_id"], "QUOTA_INCREASE_REQUESTED")
+    return _quota_request_response(request)
+
+
+@router.get("/users/me/quota-requests", response_model=QuotaIncreaseRequestListResponse)
+def list_my_quota_requests(token: dict = Depends(get_current_token)):
+    requests = (
+        quota_requests_collection.find({"user_id": token["sub"]})
+        .sort("created_at", -1)
+        .limit(QUOTA_REQUEST_LIST_LIMIT)
+    )
+    return QuotaIncreaseRequestListResponse(
+        max_quota_bytes=MAX_STORAGE_QUOTA_BYTES,
+        requests=[_quota_request_response(request) for request in requests],
+    )
+
+
 
 
 @router.post(

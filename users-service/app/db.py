@@ -12,9 +12,11 @@ db = client[MONGO_DB_NAME]
 users_collection = db["users"]
 revoked_tokens_collection = db["revoked_tokens"]
 audit_log_collection = db["audit_log"]
+quota_requests_collection = db["quota_requests"]
 
 
 def ensure_indexes():
+
     try:
         users_collection.create_index("email", unique=True)
     except PyMongoError as e:
@@ -30,3 +32,15 @@ def ensure_indexes():
         audit_log_collection.create_index([("user_id", 1), ("created_at", -1)])
     except PyMongoError as e:
         logger.warning("Nije moguće kreirati indeks za audit log: %s", e)
+
+    
+    try:
+        quota_requests_collection.create_index([("user_id", 1), ("created_at", -1)])
+        quota_requests_collection.create_index(
+            "user_id",
+            unique=True,
+            partialFilterExpression={"status": "PENDING"},
+            name="one_pending_request_per_user",
+        )
+    except PyMongoError as e:
+        logger.warning("Nije moguće kreirati indekse za zahteve za kvotu: %s", e)
