@@ -54,15 +54,19 @@ function AdminPage() {
   const [offset, setOffset] = useState(0)
   const [statusFilter, setStatusFilter] = useState('')
   const [result, setResult] = useState({ key: '', items: [], total: 0, error: '' })
+  const [reloadKey, setReloadKey] = useState(0)
+  const [resolvingId, setResolvingId] = useState(null)
+  const [actionMessage, setActionMessage] = useState('')
+  const [actionError, setActionError] = useState('')
 
-  const requestKey = `${tab}:${offset}:${statusFilter}`
+  const requestKey = `${tab}:${offset}:${statusFilter}:${reloadKey}`
   const loading = result.key !== requestKey
 
   useEffect(() => {
     if (!token) return
 
     let active = true
-    const key = `${tab}:${offset}:${statusFilter}`
+    const key = `${tab}:${offset}:${statusFilter}:${reloadKey}`
 
     fetch(buildUrl(tab, offset, statusFilter), { headers: { Authorization: `Bearer ${token}` } })
       .then(async (response) => {
@@ -98,20 +102,65 @@ function AdminPage() {
     return () => {
       active = false
     }
-  }, [token, tab, offset, statusFilter, navigate])
+  }, [token, tab, offset, statusFilter, reloadKey, navigate])
 
   if (!token) {
     return <Navigate to="/login" replace />
   }
 
+    function clearActionMessages() {
+    setActionMessage('')
+    setActionError('')
+  }
+
   function changeTab(nextTab) {
     setTab(nextTab)
     setOffset(0)
+    clearActionMessages()
   }
 
   function changeStatusFilter(e) {
     setStatusFilter(e.target.value)
     setOffset(0)
+    clearActionMessages()
+  }
+
+  async function resolveRequest(request, approve) {
+    const owner = request.user_email
+      ? `${request.user_first_name} ${request.user_last_name} (${request.user_email})`
+      : 'obrisanog korisnika'
+    const question = `${approve ? 'Odobriti' : 'Odbiti'} zahtev korisnika ${owner} za ${formatGb(request.requested_quota_bytes)}?`
+    if (!window.confirm(question)) {
+      return
+    }
+
+    clearActionMessages()
+    setResolvingId(request.id)
+    try {
+      const response = await fetch(
+        `${API_URL}/admin/quota-requests/${encodeURIComponent(request.id)}/${approve ? 'approve' : 'reject'}`,
+        { method: 'POST', headers: { Authorization: `Bearer ${token}` } },
+      )
+      const data = await response.json().catch(() => ({}))
+
+      if (response.status === 401) {
+        clearToken()
+        navigate('/login', { replace: true, state: { message: SESSION_EXPIRED_MESSAGE } })
+        return
+      }
+      if (response.ok) {
+        setActionMessage(approve ? 'Zahtev je odobren.' : 'Zahtev je odbijen.')
+      } else {
+        setActionError(data.detail || 'Rešavanje zahteva nije uspelo.')
+      }
+      if (response.ok || response.status === 404 || response.status === 409) {
+        setReloadKey((key) => key + 1)
+      }
+    } catch {
+      setActionError(SERVER_UNAVAILABLE_MESSAGE)
+    } finally {
+      setResolvingId(null)
+    }
   }
 
   const errorMessage = loading ? '' : result.error
@@ -145,6 +194,8 @@ function AdminPage() {
         </p>
       )}
 
+      {actionMessage && <p style={{ color: 'green' }}>{actionMessage}</p>}
+      {actionError && <p style={{ color: 'red' }}>{actionError}</p>}
       {loading && <p>Učitavanje...</p>}
       {errorMessage && <p style={{ color: 'red' }}>{errorMessage}</p>}
 
@@ -197,6 +248,8 @@ function AdminPage() {
                 <th>Željena kvota</th>
                 <th>Status</th>
                 <th>Rešen</th>
+                <th>Rešio</th>
+                <th>Akcije</th>
               </tr>
             </thead>
             <tbody>
@@ -212,6 +265,29 @@ function AdminPage() {
                   <td>{formatGb(request.requested_quota_bytes)}</td>
                   <td>{STATUS_LABELS[request.status] || request.status}</td>
                   <td>{formatDateTime(request.resolved_at)}</td>
+                  <td>{request.resolved_by_email || '–'}</td>
+                  <td>
+                    {request.status === 'PENDING' ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => resolveRequest(request, true)}
+                          disabled={resolvingId !== null}
+                        >
+                          Odobri
+                        </button>{' '}
+                        <button
+                          type="button"
+                          onClick={() => resolveRequest(request, false)}
+                          disabled={resolvingId !== null}
+                        >
+                          Odbij
+                        </button>
+                      </>
+                    ) : (
+                      '–'
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
