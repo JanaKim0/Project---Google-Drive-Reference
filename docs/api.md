@@ -40,6 +40,7 @@ Greška validacije (422) dodatno sadrži poruke po poljima:
 | Status | Kada | Poruka |
 |---|---|---|
 | 401 | Token nedostaje, nije ispravan, istekao je ili je poništen | Niste prijavljeni ili je sesija istekla. |
+| 403 | Administratorski endpoint, a korisnik nema ulogu `admin` | Nemate dozvolu za ovu akciju. |
 | 404 | Putanja ne postoji na Gateway-u | Putanja ne postoji. |
 | 422 | Neispravno telo zahteva ili parametri | Podaci nisu ispravni. (+ `errors`) |
 | 429 | Prekoračeno ograničenje broja zahteva (vidi 5.2) | Previše zahteva. Pokušajte ponovo za minut. |
@@ -63,6 +64,8 @@ Greška validacije (422) dodatno sadrži poruke po poljima:
 | POST | `/api/users/users/me/password` | da | Promena lozinke |
 | POST | `/api/users/password-reset/request` | ne | Zahtev za resetovanje lozinke |
 | POST | `/api/users/password-reset/confirm` | ne | Postavljanje nove lozinke |
+| GET | `/api/users/admin/users` | admin | Svi korisnici sa kvotom i zauzećem |
+| GET | `/api/users/admin/quota-requests` | admin | Svi zahtevi za povećanje kvote |
 
 ### POST /api/users/register
 
@@ -197,6 +200,20 @@ Telo: `{ "token", "new_password", "confirm_new_password" }`
 | 200 | Lozinka je uspešno resetovana. Prijavite se sa novom lozinkom. |
 | 400 | Link nije ispravan ili je iskorišćen / istekao je / lozinka mlađa od jednog dana / nova lozinka ista kao trenutna |
 | 422 | Greške po poljima |
+
+### GET /api/users/admin/users
+
+Samo za korisnika sa ulogom `admin`; uloga se proverava u bazi pri svakom zahtevu. Parametri: `limit` (1–100, podrazumevano 20), `offset` (≥ 0). Ukupan broj korisnika je u zaglavlju `X-Total-Count`.
+
+**200** `[ { "id", "first_name", "last_name", "email", "role", "is_verified", "created_at", "quota_bytes", "used_bytes", "available_bytes" } ]` – najnoviji prvi. Heš lozinke, tokeni i OTP se ne vraćaju.
+
+### GET /api/users/admin/quota-requests
+
+Samo za administratora. Parametri: `status` (`PENDING`, `APPROVED`, `REJECTED` ili bez filtera), `limit`, `offset`; ukupan broj je u `X-Total-Count`.
+
+**200** `[ { "id", "user_id", "user_email", "user_first_name", "user_last_name", "current_quota_bytes", "requested_quota_bytes", "status", "created_at", "resolved_at" } ]` – najnoviji prvi.
+
+Svaki pregled se beleži u audit log (`ADMIN_VIEWED_USERS`, `ADMIN_VIEWED_QUOTA_REQUESTS`).
 
 ## 3. Files servis – `/api/files`
 

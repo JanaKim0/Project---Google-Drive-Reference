@@ -280,3 +280,24 @@ class QuotaIncreaseRequestResponse(BaseModel):
 class QuotaIncreaseRequestListResponse(BaseModel):
     max_quota_bytes: int
     requests: list[QuotaIncreaseRequestResponse]
+
+
+class AdminUserResponse(BaseModel):
+    id: str
+    first_name: str
+    last_name: str
+    email: str
+    role: str
+    is_verified: bool
+    created_at: datetime | None
+    quota_bytes: int
+    used_bytes: int
+    available_bytes: int
+
+
+class AdminQuotaRequestResponse(QuotaIncreaseRequestResponse):
+    user_id: str
+    user_email: str | None
+    user_first_name: str | None
+    user_last_name: str | None
+    

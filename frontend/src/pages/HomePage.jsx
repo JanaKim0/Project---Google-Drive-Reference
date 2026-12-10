@@ -84,12 +84,15 @@ function HomePage() {
           <p style={{ color: 'green' }}>
             {user ? `Zdravo, ${user.first_name}!` : 'Prijavljeni ste.'}
           </p>
-          {user?.password_expiry_warning && user.password_expires_at && (
-            <p style={{ color: 'darkorange' }}>
-              ⚠ Vaša lozinka ističe {formatDateTime(user.password_expires_at)}.{' '}
-              <Link to="/change-password">Promenite lozinku</Link>
-            </p>
-          )}
+          {user?.password_expires_at &&
+            (user.password_expiry_warning ? (
+              <p style={{ color: 'darkorange' }}>
+                ⚠ Vaša lozinka ističe {formatDateTime(user.password_expires_at)}.{' '}
+                <Link to="/change-password">Promenite lozinku</Link>
+              </p>
+            ) : (
+              <p>Lozinka važi do {formatDateTime(user.password_expires_at)}.</p>
+            ))}
           <p>
             <Link to="/drive">Moj disk</Link>
           </p>
@@ -104,6 +107,11 @@ function HomePage() {
           <p>
             <Link to="/change-password">Promena lozinke</Link>
           </p>
+          {user?.role === 'admin' && (
+            <p>
+              <Link to="/admin">Administracija</Link>
+            </p>
+          )}
           <button type="button" onClick={handleLogout} disabled={loggingOut}>
             {loggingOut ? 'Odjava...' : 'Odjavi se'}
           </button>

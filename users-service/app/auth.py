@@ -12,6 +12,8 @@ from app.security import decode_access_token, is_password_expired
 
 NOT_AUTHENTICATED_MESSAGE = "Niste prijavljeni ili je sesija istekla."
 INTERNAL_ACCESS_DENIED_MESSAGE = "Pristup nije dozvoljen."
+ADMIN_ACCESS_DENIED_MESSAGE = "Nemate dozvolu za ovu akciju."
+ADMIN_ROLE = "admin"
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -55,6 +57,13 @@ def get_current_token(
         raise _unauthorized()
 
     return payload
+
+
+def require_admin(token: dict = Depends(get_current_token)) -> dict:
+    user = users_collection.find_one({"_id": ObjectId(token["sub"])}, {"role": 1})
+    if not user or user.get("role") != ADMIN_ROLE:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ADMIN_ACCESS_DENIED_MESSAGE)
+    return token
 
 
 def require_internal_service(x_internal_api_key: str | None = Header(default=None)) -> None:
