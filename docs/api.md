@@ -43,7 +43,7 @@ Greška validacije (422) dodatno sadrži poruke po poljima:
 | 403 | Administratorski endpoint, a korisnik nema ulogu `admin` | Nemate dozvolu za ovu akciju. |
 | 404 | Putanja ne postoji na Gateway-u | Putanja ne postoji. |
 | 422 | Neispravno telo zahteva ili parametri | Podaci nisu ispravni. (+ `errors`) |
-| 429 | Prekoračeno ograničenje broja zahteva (vidi 5.2) | Previše zahteva. Pokušajte ponovo za minut. |
+| 429 | Prekoračeno ograničenje broja zahteva (vidi 5.2); uz odgovor servisa ide zaglavlje `Retry-After` | Previše zahteva. Pokušajte ponovo za minut. |
 | 503 | Files/Notifications servis ne može da proveri token kod Users servisa | Servis za korisnike trenutno nije dostupan. Pokušajte kasnije. |
 
 ## 2. Users servis – `/api/users`
@@ -342,7 +342,32 @@ Za endpointe osetljive na pogađanje lozinke i koda važi ograničenje po IP adr
 
 Posle prekoračenja Gateway odgovara **429** bez prosleđivanja servisu.
 
-### 5.3 Ostalo
+Pored toga važe još dva ograničenja:
+
+| Ograničenje | Gde se proverava | Podrazumevano | Odgovor |
+|---|---|---|---|
+| Po IP adresi, za sve ostale `/api/...` putanje (i zahteve bez tokena) | Gateway (`API_RATE_LIMIT`, `API_RATE_LIMIT_BURST`) | 300 zahteva u minuti, uz višak od 100 | 429 |
+| Po korisniku, za sve endpointe koji zahtevaju prijavu, u sva tri servisa | Users servis, pri proveri tokena (`USER_RATE_LIMIT_REQUESTS`, `USER_RATE_LIMIT_WINDOW_SECONDS`) | 120 zahteva u 60 sekundi | 429 + `Retry-After` |
+
+Ograničenje po korisniku je zajedničko za ceo sistem: Files i Notifications servis svaki token proveravaju preko Users servisa, pa se i njihovi zahtevi broje u istom brojaču, a odgovor 429 prosleđuju korisniku. Brojač se uvećava atomski u MongoDB-u (kolekcija `rate_limits`, stari brojači se brišu automatski), pa je ograničenje tačno i pri istovremenim zahtevima. Prvo prekoračenje u svakom vremenskom prozoru beleži se u audit log (`RATE_LIMIT_EXCEEDED`). Interni zahtevi između servisa se ne broje.
+
+### 5.3 Kontrola pristupa
+
+Svaki endpoint proverava i ko šalje zahtev i da li sme da pristupi traženim podacima.
+
+| Endpointi | Ko sme | Kako se proverava |
+|---|---|---|
+| `register`, `verify`, `login`, `login/verify`, `login/magic-link/*`, `password-reset/*` | svi | javni; ograničenje po IP adresi (5.2) |
+| `POST /api/users/logout`, `/api/users/users/me`, `/users/me/quota`, `/users/me/quota-requests`, `/users/me/password` | prijavljeni korisnik | token (potpis, rok, poništenje, promena i istek lozinke); korisnik se uvek uzima iz tokena, pa se tuđi podaci ne mogu tražiti |
+| `/api/users/admin/*` | administrator | token + uloga `admin` pročitana iz baze pri svakom zahtevu (403) |
+| `/api/files/*` | prijavljeni korisnik | token se proverava kod Users servisa; folderi, datoteke i verzije se uvek traže sa uslovom `owner_id` = korisnik iz tokena, pa tuđa stavka vraća 404 kao da ne postoji |
+| `/api/notifications/notifications` | prijavljeni korisnik | token se proverava kod Users servisa; čitaju se samo notifikacije sa `user_id` iz tokena |
+| `/internal/*` | samo drugi servisi | Gateway ih ne propušta (404); servis traži `X-Internal-API-Key` (403) |
+| `/health` | svi | ne vraća podatke o korisnicima |
+
+Ako Users servis nije dostupan, Files i Notifications servis odbijaju zahtev (503) – pristup se nikada ne dozvoljava bez provere.
+
+### 5.4 Ostalo
 
 - CORS je dozvoljen samo za `http://localhost:5173`; preflight (`OPTIONS`) obrađuje Gateway (204).
 - Zaglavlja u svim odgovorima: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`.

@@ -54,6 +54,9 @@ Vrednosti tajnih parametara se nikada ne ispisuju. U Docker-u se poruka vidi kom
 | `SMTP_TIMEOUT_SECONDS` | najduže čekanje mail servera | `10` | broj > 0 |
 | `FRONTEND_URL` | adresa klijenta (za linkove u imejlovima) | `http://localhost:5173` | počinje sa `http://` ili `https://` |
 | `DEFAULT_STORAGE_QUOTA_BYTES` | kvota novog korisnika | `1073741824` (1 GB) | ceo broj ≥ 1 |
+| `MAX_STORAGE_QUOTA_BYTES` | najveća kvota koja se može zatražiti | `10737418240` (10 GB) | ceo broj, veći od `DEFAULT_STORAGE_QUOTA_BYTES` |
+| `USER_RATE_LIMIT_REQUESTS` | najveći broj zahteva jednog korisnika u vremenskom prozoru | `120` | ceo broj ≥ 1 |
+| `USER_RATE_LIMIT_WINDOW_SECONDS` | trajanje vremenskog prozora za ograničenje | `60` | 1–3600 |
 | 🔒 `INTERNAL_API_KEY` | ključ za interne endpointe (Files → Users) | – | najmanje 16 karaktera |
 
 ## 4. Files servis
@@ -99,6 +102,8 @@ Vrednosti se pri pokretanju kontejnera ubacuju u `gateway/nginx.conf` (šablon s
 | `CORS_ALLOWED_ORIGIN` | jedina adresa klijenta kojoj je dozvoljen pristup | `http://localhost:5173` |
 | `AUTH_RATE_LIMIT` | ograničenje zahteva za prijavu i resetovanje lozinke | `10r/m` |
 | `AUTH_RATE_LIMIT_BURST` | dozvoljeni kratkotrajni višak zahteva | `5` |
+| `API_RATE_LIMIT` | ograničenje zahteva po IP adresi za sve ostale API putanje | `300r/m` |
+| `API_RATE_LIMIT_BURST` | dozvoljeni kratkotrajni višak zahteva za API putanje | `100` |
 
 Više o pokretanju Gateway-a: `docs/docker.md`, odeljak 4.
 

@@ -133,6 +133,8 @@ Adrese servisa, dozvoljena adresa klijentske aplikacije (CORS) i ograničenje br
 | `CORS_ALLOWED_ORIGIN` | `http://localhost:5173` |
 | `AUTH_RATE_LIMIT` | `10r/m` |
 | `AUTH_RATE_LIMIT_BURST` | `5` |
+| `API_RATE_LIMIT` | `300r/m` |
+| `API_RATE_LIMIT_BURST` | `100` |
 
 ```
 docker build -t gdrive-gateway ./gateway
