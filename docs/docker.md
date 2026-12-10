@@ -54,6 +54,19 @@ docker compose down -v
 
 Posle izmene koda servisa ili klijentske aplikacije ponovo se pokreće `docker compose up -d --build`.
 
+### Administrator
+
+Registracija uvek pravi običnog korisnika. Administratorska uloga se dodeljuje postojećem, potvrđenom nalogu:
+
+1. Registrovati nalog preko klijentske aplikacije i potvrditi ga linkom iz imejla (Mailpit).
+2. Dodeliti ulogu:
+
+```
+docker compose exec users-service python -m app.make_admin <imejl>
+```
+
+Lozinka se ne prosleđuje skripti i ne čuva se u kodu. Dodela uloge se beleži u audit log (`ADMIN_ROLE_GRANTED`). Posle toga se na početnoj strani prikazuje link „Administracija“.
+
 ### Test notifikacije
 
 ```

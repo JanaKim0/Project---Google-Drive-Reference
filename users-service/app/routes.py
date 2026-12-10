@@ -1,15 +1,16 @@
 import logging
 import smtplib
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from bson import ObjectId
 from bson.errors import InvalidId
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Response, status
 from fastapi.responses import JSONResponse
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
-from app.auth import NOT_AUTHENTICATED_MESSAGE, get_current_token, require_internal_service
+from app.auth import NOT_AUTHENTICATED_MESSAGE, get_current_token, require_admin, require_internal_service
 from app.config import (
     DEFAULT_STORAGE_QUOTA_BYTES,
     JWT_EXPIRE_MINUTES,
@@ -37,6 +38,8 @@ from app.email_service import (
     send_verification_email,
 )
 from app.schemas import (
+    AdminQuotaRequestResponse,
+    AdminUserResponse,
     ChangePasswordRequest,
     CurrentUserResponse,
     LoginRequest,
@@ -107,6 +110,9 @@ QUOTA_ABOVE_MAX_MESSAGE = "Najveća kvota koja se može zatražiti je {max_gb} G
 QUOTA_REQUEST_PENDING_MESSAGE = "Već imate zahtev za povećanje kvote koji čeka na odobrenje."
 QUOTA_REQUEST_STATUS_PENDING = "PENDING"
 QUOTA_REQUEST_LIST_LIMIT = 20
+ADMIN_PAGE_SIZE = 20
+ADMIN_MAX_PAGE_SIZE = 100
+ADMIN_MAX_OFFSET = 100000
 
 PASSWORD_RESET_COOLDOWN = timedelta(minutes=1)
 MAGIC_LINK_COOLDOWN = timedelta(minutes=1)
@@ -586,6 +592,99 @@ def list_my_quota_requests(token: dict = Depends(get_current_token)):
     )
 
 
+ADMIN_USER_PROJECTION = {
+    "first_name": 1,
+    "last_name": 1,
+    "email": 1,
+    "role": 1,
+    "is_verified": 1,
+    "created_at": 1,
+    "storage_quota_bytes": 1,
+    "storage_used_bytes": 1,
+}
+
+
+@router.get("/admin/users", response_model=list[AdminUserResponse])
+def admin_list_users(
+    response: Response,
+    limit: int = Query(ADMIN_PAGE_SIZE, ge=1, le=ADMIN_MAX_PAGE_SIZE),
+    offset: int = Query(0, ge=0, le=ADMIN_MAX_OFFSET),
+    token: dict = Depends(require_admin),
+):
+    users = (
+        users_collection.find({}, ADMIN_USER_PROJECTION)
+        .sort([("created_at", -1), ("_id", -1)])
+        .skip(offset)
+        .limit(limit)
+    )
+    result = []
+    for user in users:
+        quota = _quota_response(user)
+        result.append(
+            AdminUserResponse(
+                id=str(user["_id"]),
+                first_name=user.get("first_name", ""),
+                last_name=user.get("last_name", ""),
+                email=user.get("email", ""),
+                role=user.get("role", "user"),
+                is_verified=bool(user.get("is_verified")),
+                created_at=user.get("created_at"),
+                quota_bytes=quota.quota_bytes,
+                used_bytes=quota.used_bytes,
+                available_bytes=quota.available_bytes,
+            )
+        )
+
+    response.headers["X-Total-Count"] = str(users_collection.count_documents({}))
+    _log_security_event(token["sub"], "ADMIN_VIEWED_USERS")
+    return result
+
+
+@router.get("/admin/quota-requests", response_model=list[AdminQuotaRequestResponse])
+def admin_list_quota_requests(
+    response: Response,
+    request_status: Literal["PENDING", "APPROVED", "REJECTED"] | None = Query(None, alias="status"),
+    limit: int = Query(ADMIN_PAGE_SIZE, ge=1, le=ADMIN_MAX_PAGE_SIZE),
+    offset: int = Query(0, ge=0, le=ADMIN_MAX_OFFSET),
+    token: dict = Depends(require_admin),
+):
+    query = {"status": request_status} if request_status else {}
+    requests = list(
+        quota_requests_collection.find(query)
+        .sort([("created_at", -1), ("_id", -1)])
+        .skip(offset)
+        .limit(limit)
+    )
+
+    user_ids = []
+    for request in requests:
+        try:
+            user_ids.append(ObjectId(request["user_id"]))
+        except (InvalidId, TypeError):
+            pass
+    users = {
+        str(user["_id"]): user
+        for user in users_collection.find(
+            {"_id": {"$in": user_ids}}, {"email": 1, "first_name": 1, "last_name": 1}
+        )
+    }
+
+    result = []
+    for request in requests:
+        user = users.get(request["user_id"], {})
+        result.append(
+            AdminQuotaRequestResponse(
+                **_quota_request_response(request).model_dump(),
+                user_id=request["user_id"],
+                user_email=user.get("email"),
+                user_first_name=user.get("first_name"),
+                user_last_name=user.get("last_name"),
+            )
+        )
+
+    response.headers["X-Total-Count"] = str(quota_requests_collection.count_documents(query))
+    _log_security_event(token["sub"], "ADMIN_VIEWED_QUOTA_REQUESTS")
+    return result
 
 
 @router.post(

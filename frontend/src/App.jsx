@@ -11,6 +11,7 @@ import MagicLoginPage from './pages/MagicLoginPage.jsx'
 import DrivePage from './pages/DrivePage.jsx'
 import NotificationsPage from './pages/NotificationsPage.jsx'
 import QuotaPage from './pages/QuotaPage.jsx'
+import AdminPage from './pages/AdminPage.jsx'
 
 function App() {
   return (
@@ -35,6 +36,7 @@ function App() {
           <Route path="/drive/:folderId" element={<DrivePage />} />
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/quota" element={<QuotaPage />} />
+          <Route path="/admin" element={<AdminPage />} />
         </Routes>
       </main>
     </div>
