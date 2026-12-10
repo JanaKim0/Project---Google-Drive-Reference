@@ -35,6 +35,7 @@ from app.email_service import (
     send_otp_email,
     send_password_expired_email,
     send_password_reset_email,
+    send_quota_request_decision_email,
     send_verification_email,
 )
 from app.schemas import (
@@ -109,6 +110,11 @@ QUOTA_NOT_LARGER_MESSAGE = "Željena kvota mora biti veća od trenutne."
 QUOTA_ABOVE_MAX_MESSAGE = "Najveća kvota koja se može zatražiti je {max_gb} GB."
 QUOTA_REQUEST_PENDING_MESSAGE = "Već imate zahtev za povećanje kvote koji čeka na odobrenje."
 QUOTA_REQUEST_STATUS_PENDING = "PENDING"
+QUOTA_REQUEST_STATUS_APPROVED = "APPROVED"
+QUOTA_REQUEST_STATUS_REJECTED = "REJECTED"
+INVALID_QUOTA_REQUEST_ID_MESSAGE = "Neispravan identifikator zahteva."
+QUOTA_REQUEST_NOT_FOUND_MESSAGE = "Zahtev nije pronađen."
+QUOTA_REQUEST_ALREADY_RESOLVED_MESSAGE = "Zahtev je već rešen."
 QUOTA_REQUEST_LIST_LIMIT = 20
 ADMIN_PAGE_SIZE = 20
 ADMIN_MAX_PAGE_SIZE = 100
@@ -123,9 +129,9 @@ MAGIC_LINK_FIELDS = {"magic_link_token_hash": "", "magic_link_expires_at": ""}
 QUOTA_PROJECTION = {"storage_quota_bytes": 1, "storage_used_bytes": 1}
 
 
-def _log_security_event(user_id, event: str) -> None:
+def _log_security_event(user_id, event: str, details: dict | None = None) -> None:
     audit_log_collection.insert_one(
-        {"user_id": str(user_id), "event": event, "created_at": datetime.now(timezone.utc)}
+        {"user_id": str(user_id), "event": event, **(details or {}), "created_at": datetime.now(timezone.utc)}
     )
 
 
@@ -592,6 +598,38 @@ def list_my_quota_requests(token: dict = Depends(get_current_token)):
     )
 
 
+def _admin_quota_request_responses(requests: list[dict]) -> list[AdminQuotaRequestResponse]:
+    user_ids = []
+    for request in requests:
+        for user_id in (request.get("user_id"), request.get("resolved_by")):
+            try:
+                user_ids.append(ObjectId(user_id))
+            except (InvalidId, TypeError):
+                pass
+    users = {
+        str(user["_id"]): user
+        for user in users_collection.find(
+            {"_id": {"$in": user_ids}}, {"email": 1, "first_name": 1, "last_name": 1}
+        )
+    }
+
+    result = []
+    for request in requests:
+        user = users.get(request["user_id"], {})
+        resolved_by = users.get(request.get("resolved_by"), {})
+        result.append(
+            AdminQuotaRequestResponse(
+                **_quota_request_response(request).model_dump(),
+                user_id=request["user_id"],
+                user_email=user.get("email"),
+                user_first_name=user.get("first_name"),
+                user_last_name=user.get("last_name"),
+                resolved_by_email=resolved_by.get("email"),
+            )
+        )
+    return result
+
+
 ADMIN_USER_PROJECTION = {
     "first_name": 1,
     "last_name": 1,
@@ -656,35 +694,94 @@ def admin_list_quota_requests(
         .limit(limit)
     )
 
-    user_ids = []
-    for request in requests:
-        try:
-            user_ids.append(ObjectId(request["user_id"]))
-        except (InvalidId, TypeError):
-            pass
-    users = {
-        str(user["_id"]): user
-        for user in users_collection.find(
-            {"_id": {"$in": user_ids}}, {"email": 1, "first_name": 1, "last_name": 1}
-        )
-    }
-
-    result = []
-    for request in requests:
-        user = users.get(request["user_id"], {})
-        result.append(
-            AdminQuotaRequestResponse(
-                **_quota_request_response(request).model_dump(),
-                user_id=request["user_id"],
-                user_email=user.get("email"),
-                user_first_name=user.get("first_name"),
-                user_last_name=user.get("last_name"),
-            )
-        )
-
     response.headers["X-Total-Count"] = str(quota_requests_collection.count_documents(query))
     _log_security_event(token["sub"], "ADMIN_VIEWED_QUOTA_REQUESTS")
-    return result
+    return _admin_quota_request_responses(requests)
+
+
+def _send_quota_request_decision_email_safely(
+    user_id, email: str, first_name: str, approved: bool, requested_quota_bytes: int
+) -> None:
+    try:
+        send_quota_request_decision_email(email, first_name, approved, requested_quota_bytes)
+    except (smtplib.SMTPException, OSError):
+        logger.warning("Slanje obaveštenja o zahtevu za kvotu nije uspelo za korisnika %s", user_id)
+
+
+def _resolve_quota_request(
+    request_id: str, approve: bool, admin_id: str, background_tasks: BackgroundTasks
+) -> AdminQuotaRequestResponse:
+    try:
+        object_id = ObjectId(request_id)
+    except InvalidId:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=INVALID_QUOTA_REQUEST_ID_MESSAGE)
+
+    request = quota_requests_collection.find_one({"_id": object_id})
+    if not request:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=QUOTA_REQUEST_NOT_FOUND_MESSAGE)
+    if request["status"] != QUOTA_REQUEST_STATUS_PENDING:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=QUOTA_REQUEST_ALREADY_RESOLVED_MESSAGE)
+
+    try:
+        user_object_id = ObjectId(request["user_id"])
+    except (InvalidId, TypeError):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=USER_NOT_FOUND_MESSAGE)
+    user = users_collection.find_one({"_id": user_object_id}, {"email": 1, "first_name": 1})
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=USER_NOT_FOUND_MESSAGE)
+
+    if approve and request["requested_quota_bytes"] > MAX_STORAGE_QUOTA_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=QUOTA_ABOVE_MAX_MESSAGE.format(max_gb=_format_gb(MAX_STORAGE_QUOTA_BYTES)),
+        )
+
+    new_status = QUOTA_REQUEST_STATUS_APPROVED if approve else QUOTA_REQUEST_STATUS_REJECTED
+    resolved = quota_requests_collection.find_one_and_update(
+        {"_id": object_id, "status": QUOTA_REQUEST_STATUS_PENDING},
+        {"$set": {"status": new_status, "resolved_at": datetime.now(timezone.utc), "resolved_by": admin_id}},
+        return_document=ReturnDocument.AFTER,
+    )
+    if not resolved:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=QUOTA_REQUEST_ALREADY_RESOLVED_MESSAGE)
+
+    if approve:
+        users_collection.update_one(
+            {"_id": user["_id"]}, {"$set": {"storage_quota_bytes": resolved["requested_quota_bytes"]}}
+        )
+
+    _log_security_event(
+        user["_id"],
+        "QUOTA_REQUEST_APPROVED" if approve else "QUOTA_REQUEST_REJECTED",
+        {"admin_id": admin_id, "request_id": str(object_id)},
+    )
+    background_tasks.add_task(
+        _send_quota_request_decision_email_safely,
+        user["_id"],
+        user["email"],
+        user["first_name"],
+        approve,
+        resolved["requested_quota_bytes"],
+    )
+    return _admin_quota_request_responses([resolved])[0]
+
+
+@router.post("/admin/quota-requests/{request_id}/approve", response_model=AdminQuotaRequestResponse)
+def approve_quota_request(
+    background_tasks: BackgroundTasks,
+    request_id: str = Path(max_length=24),
+    token: dict = Depends(require_admin),
+):
+    return _resolve_quota_request(request_id, True, token["sub"], background_tasks)
+
+
+@router.post("/admin/quota-requests/{request_id}/reject", response_model=AdminQuotaRequestResponse)
+def reject_quota_request(
+    background_tasks: BackgroundTasks,
+    request_id: str = Path(max_length=24),
+    token: dict = Depends(require_admin),
+):
+    return _resolve_quota_request(request_id, False, token["sub"], background_tasks)
 
 
 @router.post(

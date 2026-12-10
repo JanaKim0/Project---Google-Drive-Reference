@@ -66,6 +66,8 @@ Greška validacije (422) dodatno sadrži poruke po poljima:
 | POST | `/api/users/password-reset/confirm` | ne | Postavljanje nove lozinke |
 | GET | `/api/users/admin/users` | admin | Svi korisnici sa kvotom i zauzećem |
 | GET | `/api/users/admin/quota-requests` | admin | Svi zahtevi za povećanje kvote |
+| POST | `/api/users/admin/quota-requests/{id}/approve` | admin | Odobravanje zahteva za kvotu |
+| POST | `/api/users/admin/quota-requests/{id}/reject` | admin | Odbijanje zahteva za kvotu |
 
 ### POST /api/users/register
 
@@ -211,9 +213,23 @@ Samo za korisnika sa ulogom `admin`; uloga se proverava u bazi pri svakom zahtev
 
 Samo za administratora. Parametri: `status` (`PENDING`, `APPROVED`, `REJECTED` ili bez filtera), `limit`, `offset`; ukupan broj je u `X-Total-Count`.
 
-**200** `[ { "id", "user_id", "user_email", "user_first_name", "user_last_name", "current_quota_bytes", "requested_quota_bytes", "status", "created_at", "resolved_at" } ]` – najnoviji prvi.
+**200** `[ { "id", "user_id", "user_email", "user_first_name", "user_last_name", "current_quota_bytes", "requested_quota_bytes", "status", "created_at", "resolved_at", "resolved_by_email" } ]` – najnoviji prvi.
 
 Svaki pregled se beleži u audit log (`ADMIN_VIEWED_USERS`, `ADMIN_VIEWED_QUOTA_REQUESTS`).
+
+### POST /api/users/admin/quota-requests/{id}/approve i /reject
+
+Samo za administratora, bez tela. Rešiti se može samo zahtev sa statusom `PENDING`; status se menja atomski, pa se isti zahtev ne može rešiti dva puta. Pri odobravanju se kvota korisnika postavlja na traženu vrednost, uz ponovnu proveru da nije veća od `MAX_STORAGE_QUOTA_BYTES`.
+
+| Status | Odgovor |
+|---|---|
+| 200 | Rešen zahtev (isti format kao u listi), sa `status`, `resolved_at` i `resolved_by_email` |
+| 400 | Neispravan identifikator zahteva. / Najveća kvota koja se može zatražiti je N GB. |
+| 403 | Nemate dozvolu za ovu akciju. |
+| 404 | Zahtev nije pronađen. / Korisnik nije pronađen. |
+| 409 | Zahtev je već rešen. |
+
+Odluka se beleži u audit log korisnika (`QUOTA_REQUEST_APPROVED` / `QUOTA_REQUEST_REJECTED`, sa `admin_id` i `request_id`), a korisnik dobija obaveštenje na imejl.
 
 ## 3. Files servis – `/api/files`
 

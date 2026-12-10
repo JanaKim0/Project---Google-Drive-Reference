@@ -300,4 +300,4 @@ class AdminQuotaRequestResponse(QuotaIncreaseRequestResponse):
     user_email: str | None
     user_first_name: str | None
     user_last_name: str | None
-    
+    resolved_by_email: str | None = None

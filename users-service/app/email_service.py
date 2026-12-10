@@ -88,3 +88,23 @@ def send_password_expired_email(to_email: str, first_name: str) -> None:
         f"Da biste ponovo mogli da se prijavite, postavite novu lozinku na:\n{link}\n\n"
         "Ako niste vi pokušali da se prijavite, preporučujemo da odmah promenite lozinku.",
     )
+
+def send_quota_request_decision_email(
+    to_email: str, first_name: str, approved: bool, requested_quota_bytes: int
+) -> None:
+    requested_gb = f"{requested_quota_bytes / 1024**3:g} GB"
+    if approved:
+        subject = "Zahtev za povećanje kvote je odobren"
+        body = (
+            f"Zdravo {first_name},\n\n"
+            f"Vaš zahtev za povećanje kvote skladišta na {requested_gb} je odobren. "
+            "Nova kvota je već aktivna."
+        )
+    else:
+        subject = "Zahtev za povećanje kvote je odbijen"
+        body = (
+            f"Zdravo {first_name},\n\n"
+            f"Vaš zahtev za povećanje kvote skladišta na {requested_gb} je odbijen. "
+            "Kvota je ostala nepromenjena, a novi zahtev možete podneti na stranici „Kvota skladišta“."
+        )
+    _send_email(to_email, subject, body)
