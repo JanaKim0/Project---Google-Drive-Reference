@@ -41,6 +41,8 @@ docker compose ps
 
 Sve komponente treba da imaju status `(healthy)`. Ako neki kontejner prestane da radi, Docker ga automatski ponovo pokreće.
 
+Gateway radi samo preko HTTPS-a i pri prvom pokretanju sam pravi samopotpisani sertifikat (čuva se u volume-u `gateway-certs`). Pre prvog korišćenja klijentske aplikacije treba u pregledaču otvoriti `https://localhost:8000/health` i prihvatiti upozorenje o sertifikatu, inače pregledač blokira zahteve ka API-ju (vidi `docs/zastita-podataka-u-prenosu.md`).
+
 ```
 docker compose logs users-service
 docker compose down
@@ -135,10 +137,14 @@ Adrese servisa, dozvoljena adresa klijentske aplikacije (CORS) i ograničenje br
 | `AUTH_RATE_LIMIT_BURST` | `5` |
 | `API_RATE_LIMIT` | `300r/m` |
 | `API_RATE_LIMIT_BURST` | `100` |
+| `TLS_CERT_FILE` | `/etc/nginx/certs/gateway.crt` |
+| `TLS_KEY_FILE` | `/etc/nginx/certs/gateway.key` |
+| `TLS_CERT_HOST` | `localhost` |
+| `TLS_CERT_DAYS` | `365` |
 
 ```
 docker build -t gdrive-gateway ./gateway
-docker run -d --name gateway --network gdrive -p 8000:80 gdrive-gateway
+docker run -d --name gateway --network gdrive -p 8000:443 -v gateway-certs:/etc/nginx/certs gdrive-gateway
 ```
 
 Gateway periodično ponovo proverava adrese servisa, pa nije potrebno restartovati ga kada se kontejner servisa ponovo napravi.
@@ -146,12 +152,12 @@ Gateway periodično ponovo proverava adrese servisa, pa nije potrebno restartova
 Ako servisi rade lokalno (uvicorn), a ne u kontejnerima, adrese se zadaju pri pokretanju:
 
 ```
-docker run -d --name gateway -p 8000:80 -e USERS_SERVICE_ADDRESS=host.docker.internal:8001 -e FILES_SERVICE_ADDRESS=host.docker.internal:8002 -e NOTIFICATIONS_SERVICE_ADDRESS=host.docker.internal:8003 gdrive-gateway
+docker run -d --name gateway -p 8000:443 -v gateway-certs:/etc/nginx/certs -e USERS_SERVICE_ADDRESS=host.docker.internal:8001 -e FILES_SERVICE_ADDRESS=host.docker.internal:8002 -e NOTIFICATIONS_SERVICE_ADDRESS=host.docker.internal:8003 gdrive-gateway
 ```
 
 ## 5. Klijentska aplikacija
 
-Image se pravi u dve faze: prvo se React aplikacija izgradi (`npm run build`), a zatim nginx služi gotove statičke fajlove. Adresa Gateway-a se zadaje pri izgradnji kao build parametar `VITE_API_URL` (podrazumevano `http://localhost:8000`).
+Image se pravi u dve faze: prvo se React aplikacija izgradi (`npm run build`), a zatim nginx služi gotove statičke fajlove. Adresa Gateway-a se zadaje pri izgradnji kao build parametar `VITE_API_URL` (podrazumevano `https://localhost:8000`).
 
 ```
 docker build -t gdrive-frontend ./frontend
@@ -161,7 +167,7 @@ docker run -d --name frontend --network gdrive -p 5173:80 gdrive-frontend
 Sa drugom adresom Gateway-a:
 
 ```
-docker build --build-arg VITE_API_URL=http://localhost:8000 -t gdrive-frontend ./frontend
+docker build --build-arg VITE_API_URL=https://localhost:8000 -t gdrive-frontend ./frontend
 ```
 
 Aplikacija je dostupna na `http://localhost:5173` (ovu adresu Gateway dozvoljava u CORS podešavanju).
@@ -176,7 +182,7 @@ docker ps
 
 Servisi, Gateway i klijentska aplikacija imaju status `(healthy)`.
 
-- Gateway: `http://localhost:8000/health`
+- Gateway: `https://localhost:8000/health`
 - Klijentska aplikacija: `http://localhost:5173`
 - Mailpit (pristigli imejlovi): `http://localhost:8025`
 - RustFS konzola: `http://localhost:9001`

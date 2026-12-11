@@ -2,7 +2,7 @@
 
 Klijentska aplikacija komunicira sa sistemom isključivo preko **API Gateway-a**.
 
-- **Osnovna adresa:** `http://localhost:8000`
+- **Osnovna adresa:** `https://localhost:8000` (samo HTTPS; zahtev preko `http://` se preusmerava na `https://`, vidi `docs/zastita-podataka-u-prenosu.md`)
 - **Prefiksi:** `/api/users/...` → Users servis, `/api/files/...` → Files servis, `/api/notifications/...` → Notifications servis. Gateway uklanja prefiks pre prosleđivanja.
 - **Format:** zahtevi i odgovori su JSON (`Content-Type: application/json`), osim otpremanja datoteka (`multipart/form-data`).
 
