@@ -92,3 +92,8 @@ class FileResponse(BaseModel):
 class PathItem(BaseModel):
     id: str
     name: str
+
+
+class AllowedFileTypesResponse(BaseModel):
+    extensions: list[str]
+    

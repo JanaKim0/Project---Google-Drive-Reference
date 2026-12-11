@@ -17,6 +17,16 @@ const SORTABLE_COLUMNS = [
   { field: 'updated_at', label: 'Izmenjeno' },
 ]
 
+function fileExtension(name) {
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
+}
+
+function fileTypeError(name, allowedExtensions) {
+  if (allowedExtensions.length === 0 || allowedExtensions.includes(fileExtension(name))) return ''
+  return `Tip datoteke nije dozvoljen. Dozvoljeni tipovi: ${allowedExtensions.join(', ')}.`
+}
+
 function selectBaseName(e, item) {
   const dot = item.type === 'file' ? item.name.lastIndexOf('.') : -1
   e.target.setSelectionRange(0, dot > 0 ? dot : e.target.value.length)
@@ -115,6 +125,7 @@ function DrivePage() {
   const [uploadMessage, setUploadMessage] = useState('')
   const [uploadError, setUploadError] = useState('')
   const [quota, setQuota] = useState(null)
+  const [allowedExtensions, setAllowedExtensions] = useState([])
   const versionInputRef = useRef(null)
   const [versionTarget, setVersionTarget] = useState(null)
   const [versionProgress, setVersionProgress] = useState(null)
@@ -194,6 +205,24 @@ function DrivePage() {
       active = false
     }
   }, [token, reloadKey])
+
+  useEffect(() => {
+    if (!token) return
+
+    let active = true
+    fetch(`${FILES_API_URL}/allowed-types`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (active && data) {
+          setAllowedExtensions(data.extensions)
+        }
+      })
+      .catch(() => null)
+
+    return () => {
+      active = false
+    }
+  }, [token])
 
   if (!token) {
     return <Navigate to="/login" replace />
@@ -304,6 +333,11 @@ function DrivePage() {
       setUploadError(fileNameError)
       return
     }
+    const typeError = fileTypeError(selectedFile.name, allowedExtensions)
+    if (typeError) {
+      setUploadError(typeError)
+      return
+    }
     if (quota && selectedFile.size > quota.available_bytes) {
       setUploadError(
         `Nemate dovoljno slobodnog prostora za ovu datoteku. Slobodno: ${formatSize(quota.available_bytes)}.`,
@@ -352,6 +386,7 @@ function DrivePage() {
     setVersionError('')
     if (versionInputRef.current) {
       versionInputRef.current.value = ''
+      versionInputRef.current.accept = `.${fileExtension(item.name)}`
       versionInputRef.current.click()
     }
   }
@@ -360,6 +395,13 @@ function DrivePage() {
     const file = e.target.files[0]
     const target = versionTarget
     if (!file || !target) return
+
+    const targetExtension = fileExtension(target.name)
+    if (fileExtension(file.name) !== targetExtension) {
+      setVersionError(`Nova verzija mora biti istog tipa kao datoteka „${target.name}“ (.${targetExtension}).`)
+      setVersionTarget(null)
+      return
+    }
 
     const sizeDifference = file.size - (target.size || 0)
     if (quota && sizeDifference > quota.available_bytes) {
@@ -422,6 +464,10 @@ function DrivePage() {
     const validationError = validateItemName(editName, 'Naziv')
     if (validationError) {
       setRenameError(validationError)
+      return
+    }
+    if (item.type === 'file' && fileExtension(editName.trim()) !== fileExtension(item.name)) {
+      setRenameError('Ekstenzija datoteke se ne može menjati.')
       return
     }
 
@@ -522,12 +568,14 @@ function DrivePage() {
           ref={fileInputRef}
           type="file"
           aria-label="Datoteka za otpremanje"
+          accept={allowedExtensions.map((extension) => `.${extension}`).join(',')}
           onChange={handleFileChange}
           disabled={busy}
         />
         <button type="submit" disabled={busy || loading || Boolean(errorMessage)}>
           {uploading ? 'Otpremanje...' : 'Otpremi'}
         </button>
+        {allowedExtensions.length > 0 && <p>Dozvoljeni tipovi: {allowedExtensions.join(', ')}</p>}
         {uploading && <p>Otpremanje... {uploadProgress}%</p>}
         {uploadMessage && <p style={{ color: 'green' }}>{uploadMessage}</p>}
         {uploadError && <p style={{ color: 'red' }}>{uploadError}</p>}

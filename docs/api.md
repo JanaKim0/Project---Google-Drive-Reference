@@ -269,6 +269,7 @@ Korisnik vidi samo svoje stavke – tuđa ili nepostojeća stavka daje **404** (
 | POST | `/api/files/folders/{folder_id}/files` | Otpremanje datoteke |
 | POST | `/api/files/files/{file_id}/versions` | Nova verzija datoteke |
 | PATCH | `/api/files/items/{item_id}` | Preimenovanje foldera ili datoteke |
+| GET | `/api/files/allowed-types` | Dozvoljeni tipovi datoteka |
 
 ### POST /api/files/folders
 
@@ -297,7 +298,7 @@ Parametri: `sort` = `name` \| `size` \| `updated_at` (podrazumevano `name`), `or
 
 ### POST /api/files/folders/{folder_id}/files
 
-`multipart/form-data`, polje `file`. Najveća veličina 100 MB.
+`multipart/form-data`, polje `file`. Najveća veličina 100 MB. Dozvoljeni su samo tipovi iz `ALLOWED_FILE_EXTENSIONS`, a sadržaj mora odgovarati tipu (vidi 3.1). `content_type` određuje server prema tipu.
 
 | Status | Odgovor |
 |---|---|
@@ -305,20 +306,21 @@ Parametri: `sort` = `name` \| `size` \| `updated_at` (podrazumevano `name`), `or
 | 404 | Folder nije pronađen. |
 | 409 | Datoteka sa ovim nazivom već postoji u ovom folderu. |
 | 413 | Datoteka je prevelika. Maksimalna veličina je 100 MB. |
+| 415 | Tip datoteke nije dozvoljen. Dozvoljeni tipovi: … / Sadržaj datoteke ne odgovara tipu .jpg. |
 | 422 | Neispravan naziv datoteke (`errors.file`) |
 | 503 | Skladište ili Users servis trenutno nije dostupan |
 | 507 | Nemate dovoljno slobodnog prostora za ovu datoteku. |
 
 ### POST /api/files/files/{file_id}/versions
 
-`multipart/form-data`, polje `file`. Naziv datoteke ostaje isti, `version` se povećava za 1.
+`multipart/form-data`, polje `file`. Naziv datoteke ostaje isti, `version` se povećava za 1. Nova verzija mora biti istog tipa kao postojeća datoteka (provera sadržaja prema ekstenziji postojeće datoteke).
 
 | Status | Odgovor |
 |---|---|
 | 200 | Ažurirana datoteka (isti oblik kao kod otpremanja) |
 | 404 | Datoteka nije pronađena. |
 | 409 | Datoteka je u međuvremenu izmenjena. Pokušajte ponovo. |
-| 413 / 503 / 507 | Kao kod otpremanja |
+| 413 / 415 / 503 / 507 | Kao kod otpremanja |
 
 ### PATCH /api/files/items/{item_id}
 
@@ -327,8 +329,38 @@ Telo: `{ "name": "Novi naziv" }`
 | Status | Odgovor |
 |---|---|
 | 200 | Stavka (isti oblik kao u sadržaju foldera) |
+| 400 | Ekstenzija datoteke se ne može menjati. |
 | 404 | Stavka nije pronađena. |
 | 409 | Stavka sa ovim nazivom već postoji na ovoj lokaciji. |
+
+### GET /api/files/allowed-types
+
+**200** `{ "extensions": ["7z", "bmp", "csv", …] }` – tipovi iz `ALLOWED_FILE_EXTENSIONS`; klijent ih koristi za izbor datoteke i proveru pre slanja.
+
+### 3.1 Provera prava i tipa datoteke
+
+**Pravo upisa.** Otpremanje, nova verzija, kreiranje podfoldera i preimenovanje prolaze kroz jednu zajedničku proveru prava upisa (`_can_write` u `files-service/app/routes.py`). Trenutno upis sme samo vlasnik; kada bude uvedeno deljenje, pravo izmene dodaje se samo na tom mestu. Tuđa stavka vraća 404, kao da ne postoji.
+
+**Whitelist tipova.** Dozvoljeni tipovi zadaju se u `ALLOWED_FILE_EXTENSIONS` (konfiguracija Files servisa) i moraju biti iz tabele podržanih tipova (`files-service/app/file_types.py`); u suprotnom se servis ne pokreće. Namerno nisu podržani `html`, `htm`, `svg`, `js`, `exe`, `bat`, `sh` i slični tipovi, jer sadrže kod koji pregledač ili operativni sistem može da izvrši.
+
+**Provera sadržaja (magic bytes).** Ekstenziji se ne veruje – početni bajtovi datoteke upoređuju se sa potpisom formata:
+
+| Tip | Provera |
+|---|---|
+| pdf | počinje sa `%PDF-` |
+| png, jpg/jpeg, gif, webp, bmp | `89 50 4E 47…`, `FF D8 FF`, `GIF87a`/`GIF89a`, `RIFF…WEBP`, `BM` |
+| docx, xlsx, pptx | ZIP arhiva koja sadrži `[Content_Types].xml` i folder `word/`, `xl/` ili `ppt/` |
+| odt, ods, odp | ZIP arhiva čiji fajl `mimetype` odgovara tipu |
+| doc, xls, ppt | stari Office format `D0 CF 11 E0 A1 B1 1A E1` |
+| zip, 7z, rtf | `PK 03 04` (ili prazna arhiva `PK 05 06`), `37 7A BC AF 27 1C`, `{\rtf` |
+| mp3, wav, mp4 | `ID3` ili MPEG okvir, `RIFF…WAVE`, `ftyp` od 4. bajta |
+| txt, csv, md | ispravan UTF-8 bez nultog bajta (tekst nema potpis) |
+
+Provera se radi pre rezervisanja prostora i pre upisa u object store, pa odbijena datoteka ne menja zauzeće. `content_type` se uzima iz tabele, a ne pogađa iz naziva.
+
+**Nova verzija i preimenovanje.** Nova verzija mora imati sadržaj istog tipa kao postojeća datoteka. Preimenovanjem se ne može promeniti ekstenzija datoteke, pa se provera tipa ne može zaobići.
+
+**Log.** Svaki odbijen pokušaj upisuje se u log sa ID-jem korisnika i razlogom (`nedozvoljen tip`, `sadržaj ne odgovara tipu`), bez naziva datoteke.
 
 ## 4. Notifications servis – `/api/notifications`
 
