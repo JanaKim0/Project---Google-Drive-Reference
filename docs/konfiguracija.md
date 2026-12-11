@@ -73,6 +73,7 @@ Vrednosti tajnih parametara se nikada ne ispisuju. U Docker-u se poruka vidi kom
 | `S3_CONNECT_TIMEOUT_SECONDS` | najduže čekanje na povezivanje | `3` | broj > 0 |
 | `S3_READ_TIMEOUT_SECONDS` | najduže čekanje na prenos | `60` | broj > 0 |
 | `MAX_UPLOAD_SIZE_BYTES` | najveća veličina datoteke | `104857600` (100 MB) | ceo broj ≥ 1 |
+| `ALLOWED_FILE_EXTENSIONS` | dozvoljeni tipovi datoteka, odvojeni zarezom | `pdf,txt,csv,md,rtf,doc,docx,xls,xlsx,ppt,pptx,odt,ods,odp,jpg,jpeg,png,gif,webp,bmp,mp3,wav,mp4,zip,7z` | bar jedan; samo tipovi iz `app/file_types.py` |
 | 🔒 `INTERNAL_API_KEY` | ključ za interne endpointe Users servisa | – | najmanje 16 karaktera |
 
 ## 5. Notifications servis

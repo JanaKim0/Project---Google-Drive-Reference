@@ -1,4 +1,4 @@
-import mimetypes
+import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Annotated, Literal
@@ -12,8 +12,9 @@ from pymongo.collation import Collation
 from pymongo.errors import DuplicateKeyError
 
 from app.auth import USERS_UNAVAILABLE_MESSAGE, get_current_user
-from app.config import MAX_UPLOAD_SIZE_BYTES
+from app.config import ALLOWED_FILE_EXTENSIONS, MAX_UPLOAD_SIZE_BYTES
 from app.db import items_collection
+from app.file_types import FileTypeError, check_file_type, file_extension
 from app.quota import (
     InsufficientStorageError,
     UsersServiceUnavailableError,
@@ -22,6 +23,7 @@ from app.quota import (
     sync_storage_if_pending,
 )
 from app.schemas import (
+    AllowedFileTypesResponse,
     CreateFolderRequest,
     FileResponse,
     FolderResponse,
@@ -32,6 +34,7 @@ from app.schemas import (
 )
 from app.storage import StorageUnavailableError, delete_object, upload_object
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 ROOT_FOLDER = "root"
@@ -50,6 +53,7 @@ FILE_NOT_FOUND_MESSAGE = "Datoteka nije pronađena."
 FILE_CHANGED_MESSAGE = "Datoteka je u međuvremenu izmenjena. Pokušajte ponovo."
 ITEM_NOT_FOUND_MESSAGE = "Stavka nije pronađena."
 ITEM_EXISTS_MESSAGE = "Stavka sa ovim nazivom već postoji na ovoj lokaciji."
+EXTENSION_CHANGE_MESSAGE = "Ekstenzija datoteke se ne može menjati."
 
 FolderId = Annotated[str, Path(max_length=24)]
 FileId = Annotated[str, Path(max_length=24)]
@@ -71,6 +75,33 @@ def _find_own_folder(folder_id: str, owner_id: str) -> dict:
     return folder
 
 
+def _can_write(item: dict, user: dict) -> bool:
+    return item.get("owner_id") == user["id"]
+
+
+def _find_writable_item(item_id: str, user: dict, item_type: str | None, not_found_message: str) -> dict:
+    try:
+        object_id = ObjectId(item_id)
+    except InvalidId:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=not_found_message)
+
+    query = {"_id": object_id}
+    if item_type:
+        query["type"] = item_type
+    item = items_collection.find_one(query)
+    if not item or not _can_write(item, user):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=not_found_message)
+    return item
+
+
+def _check_file_type_or_raise(name: str, file: UploadFile, user: dict) -> str:
+    try:
+        return check_file_type(name, file.file, ALLOWED_FILE_EXTENSIONS)
+    except FileTypeError as e:
+        logger.warning("Odbijeno otpremanje za korisnika %s: %s", user["id"], e.reason)
+        raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=e.message)
+
+
 def _item_response(item: dict) -> ItemResponse:
     return ItemResponse(
         id=str(item["_id"]),
@@ -89,7 +120,7 @@ def create_folder(data: CreateFolderRequest, user: dict = Depends(get_current_us
     parent_id = None
     ancestors = []
     if data.parent_id is not None:
-        parent = _find_own_folder(data.parent_id, owner_id)
+        parent = _find_writable_item(data.parent_id, user, "folder", FOLDER_NOT_FOUND_MESSAGE)
         parent_id = parent["_id"]
         ancestors = parent.get("ancestors", []) + [parent_id]
 
@@ -177,18 +208,6 @@ def get_folder_path(folder_id: FolderId, user: dict = Depends(get_current_user))
     return path
 
 
-def _find_own_file(file_id: str, owner_id: str) -> dict:
-    try:
-        object_id = ObjectId(file_id)
-    except InvalidId:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=FILE_NOT_FOUND_MESSAGE)
-
-    item = items_collection.find_one({"_id": object_id, "owner_id": owner_id, "type": "file"})
-    if not item:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=FILE_NOT_FOUND_MESSAGE)
-    return item
-
-
 def _reserve_or_raise(owner_id: str, size: int) -> None:
     try:
         reserve_storage(owner_id, size)
@@ -226,7 +245,7 @@ def upload_file(folder_id: FolderId, file: UploadFile, user: dict = Depends(get_
     parent_id = None
     ancestors = []
     if folder_id != ROOT_FOLDER:
-        parent = _find_own_folder(folder_id, owner_id)
+        parent = _find_writable_item(folder_id, user, "folder", FOLDER_NOT_FOUND_MESSAGE)
         parent_id = parent["_id"]
         ancestors = parent.get("ancestors", []) + [parent_id]
 
@@ -246,13 +265,13 @@ def upload_file(folder_id: FolderId, file: UploadFile, user: dict = Depends(get_
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail=FILE_TOO_LARGE_MESSAGE.format(limit=MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)),
         )
+    content_type = _check_file_type_or_raise(name, file, user)
 
     if items_collection.find_one({"owner_id": owner_id, "parent_id": parent_id, "name": name, "type": "file"}):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=FILE_EXISTS_MESSAGE)
 
     _reserve_or_raise(owner_id, size)
 
-    content_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
     storage_key = f"{owner_id}/{uuid.uuid4().hex}"
 
     try:
@@ -290,7 +309,7 @@ def upload_file(folder_id: FolderId, file: UploadFile, user: dict = Depends(get_
 @router.post("/files/{file_id}/versions", response_model=FileResponse)
 def upload_file_version(file_id: FileId, file: UploadFile, user: dict = Depends(get_current_user)):
     owner_id = user["id"]
-    existing = _find_own_file(file_id, owner_id)
+    existing = _find_writable_item(file_id, user, "file", FILE_NOT_FOUND_MESSAGE)
     sync_storage_if_pending(owner_id)
 
     size = _file_size(file)
@@ -300,11 +319,12 @@ def upload_file_version(file_id: FileId, file: UploadFile, user: dict = Depends(
             detail=FILE_TOO_LARGE_MESSAGE.format(limit=MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)),
         )
 
+    content_type = _check_file_type_or_raise(existing["name"], file, user)
+
     size_difference = size - existing.get("size", 0)
     if size_difference > 0:
         _reserve_or_raise(owner_id, size_difference)
 
-    content_type = mimetypes.guess_type(existing["name"])[0] or "application/octet-stream"
     storage_key = f"{owner_id}/{uuid.uuid4().hex}"
 
     try:
@@ -344,26 +364,19 @@ def upload_file_version(file_id: FileId, file: UploadFile, user: dict = Depends(
 
 @router.patch("/items/{item_id}", response_model=ItemResponse)
 def rename_item(item_id: ItemId, data: RenameRequest, user: dict = Depends(get_current_user)):
-    owner_id = user["id"]
-    try:
-        object_id = ObjectId(item_id)
-    except InvalidId:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ITEM_NOT_FOUND_MESSAGE)
-
-    item = items_collection.find_one({"_id": object_id, "owner_id": owner_id})
-    if not item:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ITEM_NOT_FOUND_MESSAGE)
+    item = _find_writable_item(item_id, user, None, ITEM_NOT_FOUND_MESSAGE)
 
     if item["name"] == data.name:
         return _item_response(item)
 
+    if item["type"] == "file" and file_extension(data.name) != file_extension(item["name"]):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=EXTENSION_CHANGE_MESSAGE)
+
     changes = {"name": data.name, "updated_at": datetime.now(timezone.utc)}
-    if item["type"] == "file":
-        changes["content_type"] = mimetypes.guess_type(data.name)[0] or "application/octet-stream"
 
     try:
         updated = items_collection.find_one_and_update(
-            {"_id": object_id, "owner_id": owner_id},
+            {"_id": item["_id"], "owner_id": item["owner_id"]},
             {"$set": changes},
             return_document=ReturnDocument.AFTER,
         )
@@ -374,3 +387,8 @@ def rename_item(item_id: ItemId, data: RenameRequest, user: dict = Depends(get_c
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ITEM_NOT_FOUND_MESSAGE)
 
     return _item_response(updated)
+
+
+@router.get("/allowed-types", response_model=AllowedFileTypesResponse)
+def get_allowed_file_types(user: dict = Depends(get_current_user)):
+    return AllowedFileTypesResponse(extensions=ALLOWED_FILE_EXTENSIONS)
