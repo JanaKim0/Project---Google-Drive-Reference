@@ -14,6 +14,7 @@ from app.config import (
     S3_SECRET_KEY,
     S3_SECURE,
 )
+from app.integrity import CHUNK_SIZE, sha256_of_chunks
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,10 @@ s3_client = Minio(
 
 
 class StorageUnavailableError(Exception):
+    pass
+
+
+class ObjectNotFoundError(Exception):
     pass
 
 
@@ -56,3 +61,23 @@ def delete_object(key: str) -> None:
         s3_client.remove_object(S3_BUCKET, key)
     except STORAGE_ERRORS as e:
         logger.warning("Brisanje objekta %s iz object store-a nije uspelo: %s", key, e)
+
+
+def object_sha256(key: str) -> str:
+    response = None
+    try:
+        response = s3_client.get_object(S3_BUCKET, key)
+        return sha256_of_chunks(response.stream(CHUNK_SIZE))
+    except S3Error as e:
+        if e.code == "NoSuchKey":
+            raise ObjectNotFoundError from e
+        logger.warning("Čitanje objekta %s iz object store-a nije uspelo: %s", key, e)
+        raise StorageUnavailableError from e
+    except STORAGE_ERRORS as e:
+        logger.warning("Čitanje objekta %s iz object store-a nije uspelo: %s", key, e)
+        raise StorageUnavailableError from e
+    finally:
+        if response is not None:
+            response.close()
+            response.release_conn()
+            

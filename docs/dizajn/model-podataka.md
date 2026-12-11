@@ -45,8 +45,7 @@ flowchart LR
 | Entitet | Gde se čuva | Opis |
 |---|---|---|
 | Item (folder) | MongoDB, kolekcija `items`, `type = "folder"` | Folder korisnika. |
-| Item (datoteka) | MongoDB, kolekcija `items`, `type = "file"` | Metapodaci datoteke: naziv, veličina, tip sadržaja, verzija. |
-| Sadržaj datoteke | RustFS, ključ `owner_id/uuid` | Bajtovi datoteke. Item ga referencira preko `storage_key`. |
+| Item (datoteka) | MongoDB, kolekcija `items`, `type = "file"` | Metapodaci datoteke: naziv, veličina, tip sadržaja, verzija, SHA-256 kontrolna suma sadržaja (`sha256`). |
 
 **Jedna kolekcija za foldere i datoteke:** sadržaj foldera se dobavlja jednim upitom po `(owner_id, parent_id)` i vraća i foldere i datoteke zajedno.
 
@@ -55,6 +54,8 @@ flowchart LR
 **Razdvajanje metapodataka i sadržaja:** velike binarne datoteke se ne čuvaju u MongoDB-u, već u object store-u, koji je namenjen za to. MongoDB čuva samo male metapodatke koji se pretražuju i sortiraju.
 
 **Verzije:** nova verzija zamenjuje sadržaj u object store-u i povećava brojač `version`. Prethodni sadržaj se briše, pa se istorija verzija trenutno ne čuva.
+
+**Integritet:** polje `sha256` se računa pri svakom otpremanju i novoj verziji; poređenjem sa sumom ponovo izračunatom iz object store-a otkriva se izmenjen ili oštećen sadržaj.
 
 ### Veze između entiteta (Users i Files)
 

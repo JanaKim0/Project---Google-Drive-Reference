@@ -27,6 +27,11 @@ function fileTypeError(name, allowedExtensions) {
   return `Tip datoteke nije dozvoljen. Dozvoljeni tipovi: ${allowedExtensions.join(', ')}.`
 }
 
+async function sha256Hex(file) {
+  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
 function selectBaseName(e, item) {
   const dot = item.type === 'file' ? item.name.lastIndexOf('.') : -1
   e.target.setSelectionRange(0, dot > 0 ? dot : e.target.value.length)
@@ -77,7 +82,7 @@ function contentUrl(folderId, sort, order, offset) {
   return `${FILES_API_URL}/folders/${encodeURIComponent(folderId)}/content?${params}`
 }
 
-function sendFile(url, token, file, onProgress) {
+function sendFile(url, token, file, sha256, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', url)
@@ -100,6 +105,7 @@ function sendFile(url, token, file, onProgress) {
 
     const formData = new FormData()
     formData.append('file', file)
+    formData.append('sha256', sha256)
     xhr.send(formData)
   })
 }
@@ -126,6 +132,7 @@ function DrivePage() {
   const [uploadError, setUploadError] = useState('')
   const [quota, setQuota] = useState(null)
   const [allowedExtensions, setAllowedExtensions] = useState([])
+  const [hashing, setHashing] = useState(null)
   const versionInputRef = useRef(null)
   const [versionTarget, setVersionTarget] = useState(null)
   const [versionProgress, setVersionProgress] = useState(null)
@@ -136,13 +143,15 @@ function DrivePage() {
   const [renameError, setRenameError] = useState('')
   const [renameMessage, setRenameMessage] = useState('')
   const [renaming, setRenaming] = useState(false)
+  const [integrityCheckingId, setIntegrityCheckingId] = useState(null)
+  const [integrityResult, setIntegrityResult] = useState(null)
 
   const requestKey = `${folderId}:${sort}:${order}:${reloadKey}`
   const loading = result.key !== requestKey
   const errorMessage = loading ? '' : result.error
   const uploading = uploadProgress !== null
   const versionUploading = versionProgress !== null
-  const busy = uploading || versionUploading
+  const busy = uploading || versionUploading || hashing !== null
 
   useEffect(() => {
     if (!token) return
@@ -345,12 +354,16 @@ function DrivePage() {
       return
     }
 
-    setUploadProgress(0)
+    setHashing('upload')
     try {
+      const fileSha256 = await sha256Hex(selectedFile)
+      setHashing(null)
+      setUploadProgress(0)
       const { status, data } = await sendFile(
         `${FILES_API_URL}/folders/${encodeURIComponent(folderId)}/files`,
         token,
         selectedFile,
+        fileSha256,
         setUploadProgress,
       )
 
@@ -376,6 +389,7 @@ function DrivePage() {
     } catch {
       setUploadError(SERVER_UNAVAILABLE_MESSAGE)
     } finally {
+      setHashing(null)
       setUploadProgress(null)
     }
   }
@@ -412,12 +426,16 @@ function DrivePage() {
       return
     }
 
-    setVersionProgress(0)
+    setHashing('version')
     try {
+      const fileSha256 = await sha256Hex(file)
+      setHashing(null)
+      setVersionProgress(0)
       const { status, data } = await sendFile(
         `${FILES_API_URL}/files/${encodeURIComponent(target.id)}/versions`,
         token,
         file,
+        fileSha256,
         setVersionProgress,
       )
 
@@ -439,11 +457,41 @@ function DrivePage() {
     } catch {
       setVersionError(SERVER_UNAVAILABLE_MESSAGE)
     } finally {
+      setHashing(null)
       setVersionProgress(null)
       setVersionTarget(null)
       if (versionInputRef.current) {
         versionInputRef.current.value = ''
       }
+    }
+  }
+
+  async function handleIntegrityCheck(item) {
+    setIntegrityResult(null)
+    setIntegrityCheckingId(item.id)
+    try {
+      const response = await fetch(`${FILES_API_URL}/files/${encodeURIComponent(item.id)}/integrity`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      if (response.status === 401) {
+        clearToken()
+        navigate('/login', { replace: true, state: { message: SESSION_EXPIRED_MESSAGE } })
+        return
+      }
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        setIntegrityResult({ color: 'red', text: data.detail || 'Provera integriteta nije uspela.' })
+      } else if (data.status === 'INTACT') {
+        setIntegrityResult({ color: 'green', text: `Integritet datoteke „${item.name}“ je potvrđen.` })
+      } else if (data.status === 'MODIFIED') {
+        setIntegrityResult({ color: 'red', text: `Datoteka „${item.name}“ je izmenjena ili oštećena.` })
+      } else {
+        setIntegrityResult({ color: null, text: `Za datoteku „${item.name}“ nije sačuvana kontrolna suma.` })
+      }
+    } catch {
+      setIntegrityResult({ color: 'red', text: SERVER_UNAVAILABLE_MESSAGE })
+    } finally {
+      setIntegrityCheckingId(null)
     }
   }
 
@@ -576,6 +624,7 @@ function DrivePage() {
           {uploading ? 'Otpremanje...' : 'Otpremi'}
         </button>
         {allowedExtensions.length > 0 && <p>Dozvoljeni tipovi: {allowedExtensions.join(', ')}</p>}
+        {hashing === 'upload' && <p>Računanje kontrolne sume...</p>}
         {uploading && <p>Otpremanje... {uploadProgress}%</p>}
         {uploadMessage && <p style={{ color: 'green' }}>{uploadMessage}</p>}
         {uploadError && <p style={{ color: 'red' }}>{uploadError}</p>}
@@ -641,7 +690,7 @@ function DrivePage() {
                     ) : item.type === 'folder' ? (
                       <Link to={folderLink(item.id)}>📁 {item.name}</Link>
                     ) : (
-                      <span>📄 {item.name}</span>
+                      <span title={item.sha256 ? `SHA-256: ${item.sha256}` : undefined}>📄 {item.name}</span>
                     )}
                   </td>
                   <td>{typeLabel(item)}</td>
@@ -675,6 +724,16 @@ function DrivePage() {
                               Nova verzija
                             </button>
                           ))}
+                        {item.type === 'file' && ' '}
+                        {item.type === 'file' && (
+                          <button
+                            type="button"
+                            onClick={() => handleIntegrityCheck(item)}
+                            disabled={integrityCheckingId !== null}
+                          >
+                            {integrityCheckingId === item.id ? 'Provera...' : 'Proveri integritet'}
+                          </button>
+                        )}
                       </>
                     )}
                   </td>
@@ -702,10 +761,14 @@ function DrivePage() {
         aria-label="Nova verzija datoteke"
         onChange={handleVersionFileChange}
       />
+      {hashing === 'version' && <p>Računanje kontrolne sume...</p>}
       {versionMessage && <p style={{ color: 'green' }}>{versionMessage}</p>}
       {versionError && <p style={{ color: 'red' }}>{versionError}</p>}
       {renameMessage && <p style={{ color: 'green' }}>{renameMessage}</p>}
       {!editingId && renameError && <p style={{ color: 'red' }}>{renameError}</p>}
+      {integrityResult && (
+        <p style={integrityResult.color ? { color: integrityResult.color } : undefined}>{integrityResult.text}</p>
+      )}
 
       <p>
         <Link to="/">Nazad na početnu</Link>

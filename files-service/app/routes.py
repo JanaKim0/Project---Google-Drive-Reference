@@ -1,11 +1,12 @@
 import logging
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 
 from bson import ObjectId
 from bson.errors import InvalidId
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Path, Query, Response, UploadFile, status
 from fastapi.responses import JSONResponse
 from pymongo import ASCENDING, DESCENDING, ReturnDocument
 from pymongo.collation import Collation
@@ -15,6 +16,7 @@ from app.auth import USERS_UNAVAILABLE_MESSAGE, get_current_user
 from app.config import ALLOWED_FILE_EXTENSIONS, MAX_UPLOAD_SIZE_BYTES
 from app.db import items_collection
 from app.file_types import FileTypeError, check_file_type, file_extension
+from app.integrity import SHA256_PATTERN, sha256_of_file
 from app.quota import (
     InsufficientStorageError,
     UsersServiceUnavailableError,
@@ -27,12 +29,19 @@ from app.schemas import (
     CreateFolderRequest,
     FileResponse,
     FolderResponse,
+    IntegrityResponse,
     ItemResponse,
     PathItem,
     RenameRequest,
     validate_file_name,
 )
-from app.storage import StorageUnavailableError, delete_object, upload_object
+from app.storage import (
+    ObjectNotFoundError,
+    StorageUnavailableError,
+    delete_object,
+    object_sha256,
+    upload_object,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -54,10 +63,12 @@ FILE_CHANGED_MESSAGE = "Datoteka je u međuvremenu izmenjena. Pokušajte ponovo.
 ITEM_NOT_FOUND_MESSAGE = "Stavka nije pronađena."
 ITEM_EXISTS_MESSAGE = "Stavka sa ovim nazivom već postoji na ovoj lokaciji."
 EXTENSION_CHANGE_MESSAGE = "Ekstenzija datoteke se ne može menjati."
+INTEGRITY_MISMATCH_MESSAGE = "Sadržaj datoteke je izmenjen ili oštećen tokom prenosa. Pokušajte ponovo."
 
 FolderId = Annotated[str, Path(max_length=24)]
 FileId = Annotated[str, Path(max_length=24)]
 ItemId = Annotated[str, Path(max_length=24)]
+Sha256 = Annotated[str | None, Form(max_length=64, pattern=SHA256_PATTERN)]
 
 
 def _find_own_folder(folder_id: str, owner_id: str) -> dict:
@@ -75,11 +86,29 @@ def _find_own_folder(folder_id: str, owner_id: str) -> dict:
     return folder
 
 
+def _can_read(item: dict, user: dict) -> bool:
+    return item.get("owner_id") == user["id"]
+
+
 def _can_write(item: dict, user: dict) -> bool:
     return item.get("owner_id") == user["id"]
 
 
 def _find_writable_item(item_id: str, user: dict, item_type: str | None, not_found_message: str) -> dict:
+    return _find_accessible_item(item_id, user, item_type, not_found_message, _can_write)
+
+
+def _find_readable_item(item_id: str, user: dict, item_type: str | None, not_found_message: str) -> dict:
+    return _find_accessible_item(item_id, user, item_type, not_found_message, _can_read)
+
+
+def _find_accessible_item(
+    item_id: str,
+    user: dict,
+    item_type: str | None,
+    not_found_message: str,
+    can_access: Callable[[dict, dict], bool],
+) -> dict:
     try:
         object_id = ObjectId(item_id)
     except InvalidId:
@@ -89,7 +118,7 @@ def _find_writable_item(item_id: str, user: dict, item_type: str | None, not_fou
     if item_type:
         query["type"] = item_type
     item = items_collection.find_one(query)
-    if not item or not _can_write(item, user):
+    if not item or not can_access(item, user):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=not_found_message)
     return item
 
@@ -102,6 +131,14 @@ def _check_file_type_or_raise(name: str, file: UploadFile, user: dict) -> str:
         raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=e.message)
 
 
+def _hash_or_raise(file: UploadFile, expected_sha256: str | None, user: dict) -> str:
+    file_sha256 = sha256_of_file(file.file)
+    if expected_sha256 is not None and expected_sha256.lower() != file_sha256:
+        logger.warning("Odbijeno otpremanje za korisnika %s: kontrolna suma se ne poklapa", user["id"])
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=INTEGRITY_MISMATCH_MESSAGE)
+    return file_sha256
+
+
 def _item_response(item: dict) -> ItemResponse:
     return ItemResponse(
         id=str(item["_id"]),
@@ -109,6 +146,7 @@ def _item_response(item: dict) -> ItemResponse:
         type=item["type"],
         size=item.get("size"),
         content_type=item.get("content_type"),
+        sha256=item.get("sha256"),
         created_at=item["created_at"],
         updated_at=item.get("updated_at", item["created_at"]),
     )
@@ -175,7 +213,7 @@ def get_folder_content(
     items = (
         items_collection.find(
             query,
-            {"name": 1, "type": 1, "size": 1, "content_type": 1, "created_at": 1, "updated_at": 1},
+            {"name": 1, "type": 1, "size": 1, "content_type": 1, "sha256": 1, "created_at": 1, "updated_at": 1},
         )
         .collation(NAME_COLLATION)
         .sort(sort_spec)
@@ -225,6 +263,7 @@ def _file_response(item: dict) -> FileResponse:
         size=item["size"],
         content_type=item["content_type"],
         version=item.get("version", 1),
+        sha256=item.get("sha256"),
         created_at=item["created_at"],
         updated_at=item.get("updated_at", item["created_at"]),
     )
@@ -240,7 +279,12 @@ def _file_size(file: UploadFile) -> int:
 
 
 @router.post("/folders/{folder_id}/files", response_model=FileResponse, status_code=status.HTTP_201_CREATED)
-def upload_file(folder_id: FolderId, file: UploadFile, user: dict = Depends(get_current_user)):
+def upload_file(
+    folder_id: FolderId,
+    file: UploadFile,
+    sha256: Sha256 = None,
+    user: dict = Depends(get_current_user),
+):
     owner_id = user["id"]
     parent_id = None
     ancestors = []
@@ -266,6 +310,7 @@ def upload_file(folder_id: FolderId, file: UploadFile, user: dict = Depends(get_
             detail=FILE_TOO_LARGE_MESSAGE.format(limit=MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)),
         )
     content_type = _check_file_type_or_raise(name, file, user)
+    file_sha256 = _hash_or_raise(file, sha256, user)
 
     if items_collection.find_one({"owner_id": owner_id, "parent_id": parent_id, "name": name, "type": "file"}):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=FILE_EXISTS_MESSAGE)
@@ -290,6 +335,7 @@ def upload_file(folder_id: FolderId, file: UploadFile, user: dict = Depends(get_
         "size": size,
         "content_type": content_type,
         "storage_key": storage_key,
+        "sha256": file_sha256,
         "version": 1,
         "created_at": now,
         "updated_at": now,
@@ -307,7 +353,12 @@ def upload_file(folder_id: FolderId, file: UploadFile, user: dict = Depends(get_
 
 
 @router.post("/files/{file_id}/versions", response_model=FileResponse)
-def upload_file_version(file_id: FileId, file: UploadFile, user: dict = Depends(get_current_user)):
+def upload_file_version(
+    file_id: FileId,
+    file: UploadFile,
+    sha256: Sha256 = None,
+    user: dict = Depends(get_current_user),
+):
     owner_id = user["id"]
     existing = _find_writable_item(file_id, user, "file", FILE_NOT_FOUND_MESSAGE)
     sync_storage_if_pending(owner_id)
@@ -320,6 +371,7 @@ def upload_file_version(file_id: FileId, file: UploadFile, user: dict = Depends(
         )
 
     content_type = _check_file_type_or_raise(existing["name"], file, user)
+    file_sha256 = _hash_or_raise(file, sha256, user)
 
     size_difference = size - existing.get("size", 0)
     if size_difference > 0:
@@ -342,6 +394,7 @@ def upload_file_version(file_id: FileId, file: UploadFile, user: dict = Depends(
                     "storage_key": storage_key,
                     "size": size,
                     "content_type": content_type,
+                    "sha256": file_sha256,
                     "updated_at": datetime.now(timezone.utc),
                     "version": {"$add": [{"$ifNull": ["$version", 1]}, 1]},
                 }
@@ -392,3 +445,28 @@ def rename_item(item_id: ItemId, data: RenameRequest, user: dict = Depends(get_c
 @router.get("/allowed-types", response_model=AllowedFileTypesResponse)
 def get_allowed_file_types(user: dict = Depends(get_current_user)):
     return AllowedFileTypesResponse(extensions=ALLOWED_FILE_EXTENSIONS)
+
+
+@router.get("/files/{file_id}/integrity", response_model=IntegrityResponse)
+def check_file_integrity(file_id: FileId, user: dict = Depends(get_current_user)):
+    item = _find_readable_item(file_id, user, "file", FILE_NOT_FOUND_MESSAGE)
+    expected_sha256 = item.get("sha256")
+    if not expected_sha256:
+        return IntegrityResponse(status="UNKNOWN", sha256=None, checked_at=datetime.now(timezone.utc))
+
+    try:
+        actual_sha256 = object_sha256(item["storage_key"])
+    except ObjectNotFoundError:
+        actual_sha256 = None
+    except StorageUnavailableError:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=STORAGE_UNAVAILABLE_MESSAGE)
+
+    if actual_sha256 == expected_sha256:
+        return IntegrityResponse(status="INTACT", sha256=expected_sha256, checked_at=datetime.now(timezone.utc))
+
+    current = items_collection.find_one({"_id": item["_id"]}, {"storage_key": 1})
+    if not current or current["storage_key"] != item["storage_key"]:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=FILE_CHANGED_MESSAGE)
+
+    logger.error("Narušen integritet datoteke %s korisnika %s", item["_id"], item["owner_id"])
+    return IntegrityResponse(status="MODIFIED", sha256=expected_sha256, checked_at=datetime.now(timezone.utc))

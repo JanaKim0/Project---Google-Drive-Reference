@@ -14,6 +14,7 @@ DEFAULT_MESSAGES = {
     "extra_forbidden": "Polje nije dozvoljeno.",
     "string_type": "Polje mora biti tekst.",
     "string_too_long": "Vrednost je predugačka.",
+    "string_pattern_mismatch": "Vrednost nije u ispravnom formatu.",
 }
 
 
