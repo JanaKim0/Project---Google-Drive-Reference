@@ -171,7 +171,8 @@ function DrivePage() {
           return
         }
         if (!contentResponse.ok || !pathResponse.ok) {
-          const data = await contentResponse.json().catch(() => ({}))
+          const failedResponse = contentResponse.ok ? pathResponse : contentResponse
+          const data = await failedResponse.json().catch(() => ({}))
           setResult({ key, items: [], total: 0, path: [], error: data.detail || SERVER_UNAVAILABLE_MESSAGE })
           return
         }

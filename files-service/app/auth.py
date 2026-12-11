@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 NOT_AUTHENTICATED_MESSAGE = "Niste prijavljeni ili je sesija istekla."
 USERS_UNAVAILABLE_MESSAGE = "Servis za korisnike trenutno nije dostupan. Pokušajte kasnije."
+TOO_MANY_REQUESTS_MESSAGE = "Previše zahteva. Pokušajte ponovo za minut."
 
 bearer_scheme = HTTPBearer(auto_error=False)
 users_client = httpx.Client(base_url=USERS_SERVICE_URL, timeout=USERS_SERVICE_TIMEOUT_SECONDS)
@@ -52,6 +53,13 @@ def get_current_user(
 
     if response.status_code == status.HTTP_401_UNAUTHORIZED:
         raise _unauthorized()
+
+    if response.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=TOO_MANY_REQUESTS_MESSAGE,
+            headers={"Retry-After": response.headers.get("Retry-After", "60")},
+        )
 
     if response.status_code != status.HTTP_200_OK:
         logger.warning("Neočekivan odgovor Users servisa: %s", response.status_code)

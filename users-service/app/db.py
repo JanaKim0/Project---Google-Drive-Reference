@@ -13,6 +13,7 @@ users_collection = db["users"]
 revoked_tokens_collection = db["revoked_tokens"]
 audit_log_collection = db["audit_log"]
 quota_requests_collection = db["quota_requests"]
+rate_limits_collection = db["rate_limits"]
 
 
 def ensure_indexes():
@@ -44,3 +45,9 @@ def ensure_indexes():
         )
     except PyMongoError as e:
         logger.warning("Nije moguće kreirati indekse za zahteve za kvotu: %s", e)
+
+    try:
+        rate_limits_collection.create_index("expires_at", expireAfterSeconds=0)
+    except PyMongoError as e:
+        logger.warning("Nije moguće kreirati indeks za ograničenje broja zahteva: %s", e)
+        

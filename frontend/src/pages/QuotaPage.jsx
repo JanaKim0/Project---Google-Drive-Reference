@@ -74,7 +74,9 @@ function QuotaPage() {
           return
         }
         if (!quotaResponse.ok || !requestsResponse.ok) {
-          setLoadError(SERVER_UNAVAILABLE_MESSAGE)
+          const failedResponse = quotaResponse.ok ? requestsResponse : quotaResponse
+          const data = await failedResponse.json().catch(() => ({}))
+          setLoadError(data.detail || SERVER_UNAVAILABLE_MESSAGE)
           setLoaded(true)
           return
         }

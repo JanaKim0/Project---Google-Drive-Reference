@@ -6,6 +6,8 @@ ENV USERS_SERVICE_ADDRESS=users-service:8001 \
     CORS_ALLOWED_ORIGIN=http://localhost:5173 \
     AUTH_RATE_LIMIT=10r/m \
     AUTH_RATE_LIMIT_BURST=5 \
+    API_RATE_LIMIT=300r/m \
+    API_RATE_LIMIT_BURST=100 \
     NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 
 COPY nginx.conf /etc/nginx/templates/default.conf.template
