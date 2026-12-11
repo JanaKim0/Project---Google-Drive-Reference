@@ -46,6 +46,31 @@ Greška validacije (422) dodatno sadrži poruke po poljima:
 | 429 | Prekoračeno ograničenje broja zahteva (vidi 5.2); uz odgovor servisa ide zaglavlje `Retry-After` | Previše zahteva. Pokušajte ponovo za minut. |
 | 503 | Files/Notifications servis ne može da proveri token kod Users servisa | Servis za korisnike trenutno nije dostupan. Pokušajte kasnije. |
 
+
+### 1.4 Validacija ulaznih podataka
+
+Svi ulazni podaci proveravaju se na serveru (Pydantic šeme, `extra="forbid"` – nepoznata polja se odbijaju). Ista pravila, sa istim porukama, proveravaju se i na klijentu pre slanja (`frontend/src/utils/validation.js`), ali je provera na serveru uvek merodavna.
+
+| Polje | Dozvoljeno (whitelist) | Dužina / opseg |
+|---|---|---|
+| Ime, prezime | slova (uključujući č, ć, ž, š, đ), razmak, `'`, `-` | 2–50 posle uklanjanja razmaka; na ulazu najviše 100 |
+| Imejl | lokalni deo `A–Z a–z 0–9 . _ % + -` (bez tačke na početku, na kraju i dve uzastopne); domen od delova `A–Z a–z 0–9 -` odvojenih tačkom, završava se sa najmanje 2 slova | najviše 254 (lokalni deo 64); na ulazu najviše 320 |
+| Nova lozinka | bilo koji vidljivi znakovi; zabranjeni kontrolni i nevidljivi znakovi; obavezno veliko i malo slovo, cifra i specijalni karakter | 8–64 karaktera i najviše 72 bajta; na ulazu najviše 128 |
+| OTP kod | tačno 6 cifara | na ulazu najviše 10 |
+| Token iz linka | – | 1–128 |
+| Naziv foldera, datoteke, novi naziv | slova bilo kog pisma, cifre, dijakritički znaci, razmak, crtice, simboli valuta i emodžiji (jedan znak) i `. , - _ ( ) [ ] { } ' ! & + = # @ % ~ ; ^ $`; ne sme se sastojati samo od tačaka | 1–255 posle normalizacije; na ulazu najviše 1000 |
+| Željena kvota | striktno ceo broj (odbija se `true`, `1.5`, `"5"`) | 1 B – najveća kvota iz konfiguracije |
+| `limit`, `offset`, `sort`, `order` | celi brojevi / vrednost iz fiksnog skupa | `limit` 1–100 (Files 1–200), `offset` 0–100 000 |
+| Identifikatori u putanji | MongoDB ObjectId | najviše 24 karaktera |
+
+Dodatno:
+
+- **Provera dužine pre obrade** (boundary checking): najveća dužina zadaje se u šemi, pa se predugačak tekst odbija pre uklanjanja razmaka i provere regularnim izrazom.
+- **Unicode normalizacija (NFC)** za nazive foldera i datoteka: isto slovo zapisano jednim ili sa dva znaka (npr. „č“ i „c“ + „ˇ“) smatra se istim nazivom.
+- **Nevidljivi i kontrolni znakovi** (nulti bajt, novi red, znakovi za promenu smera teksta kao U+202E, zero-width znakovi, meka crtica) nisu dozvoljeni u nazivima i novim lozinkama – sprečava se lažno prikazivanje naziva (npr. `…exe` koji izgleda kao `.pdf`).
+- **Injection:** vrednosti iz zahteva u MongoDB upite ulaze kao tipizovani podaci (tekst ili ceo broj), pa se operator poput `{"$ne": ""}` ne može podmetnuti umesto vrednosti; Cassandra upiti koriste pripremljene izraze (prepared statements).
+- **Logovi:** u log se upisuju samo identifikatori iz baze, HTTP statusi i greške sistema, a ne tekst koji unosi korisnik, pa nije moguće podmetnuti lažne redove u log (log injection).
+
 ## 2. Users servis – `/api/users`
 
 | Metoda | Putanja | Prijava | Opis |
@@ -247,7 +272,7 @@ Korisnik vidi samo svoje stavke – tuđa ili nepostojeća stavka daje **404** (
 
 ### POST /api/files/folders
 
-Telo: `{ "name": "Dokumenti", "parent_id": null }` – `parent_id: null` znači Moj disk. Naziv do 255 karaktera, bez `/` i `\`.
+Telo: `{ "name": "Dokumenti", "parent_id": null }` – `parent_id: null` znači Moj disk. Naziv do 255 karaktera, samo dozvoljeni znakovi (vidi 1.4).
 
 | Status | Odgovor |
 |---|---|

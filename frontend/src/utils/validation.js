@@ -1,5 +1,10 @@
 const NAME_REGEX = /^[A-Za-zČĆŽŠĐčćžšđ' -]{2,50}$/
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const EMAIL_REGEX =
+  /^[A-Za-z0-9_%+-]+(?:\.[A-Za-z0-9_%+-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/
+const INVISIBLE_OR_CONTROL_CHARS = /\p{C}/u
+const ITEM_NAME_REGEX = /^[\p{L}\p{N}\p{M}\p{So}\p{Sc}\p{Pd} .,_()[\]{}'!&+=#@%~;^$]+$/u
+const ITEM_NAME_MAX_LENGTH = 255
+const ALLOWED_ITEM_NAME_CHARS_TEXT = "slova, cifre, razmak i znakove . , - _ ( ) [ ] { } ' ! & + = # @ % ~ ; ^ $"
 const OTP_REGEX = /^[0-9]{6}$/
 
 function getEmailError(value) {
@@ -7,7 +12,7 @@ function getEmailError(value) {
   if (!email) {
     return 'Imejl je obavezan.'
   }
-  if (email.length > 254 || !EMAIL_REGEX.test(email)) {
+  if (email.length > 254 || !EMAIL_REGEX.test(email) || email.split('@')[0].length > 64) {
     return 'Imejl nije u ispravnom formatu.'
   }
   return ''
@@ -19,6 +24,9 @@ function getPasswordStrengthError(password) {
   }
   if (password.length < 8 || password.length > 64) {
     return 'Lozinka mora imati između 8 i 64 karaktera.'
+  }
+  if (INVISIBLE_OR_CONTROL_CHARS.test(password)) {
+    return 'Lozinka sadrži nedozvoljene znakove.'
   }
   if (
     !/[A-Z]/.test(password) ||
@@ -139,4 +147,13 @@ export function validateResetPasswordForm(form) {
   }
 
   return errors
+}
+
+export function validateItemName(name, label) {
+  const value = name.normalize('NFC').trim()
+  if (!value) return `${label} je obavezan.`
+  if (value.length > ITEM_NAME_MAX_LENGTH) return `${label} može imati najviše ${ITEM_NAME_MAX_LENGTH} karaktera.`
+  if (!ITEM_NAME_REGEX.test(value)) return `${label} sme sadržati samo ${ALLOWED_ITEM_NAME_CHARS_TEXT}`
+  if (/^\.+$/.test(value)) return `${label} nije dozvoljen.`
+  return ''
 }

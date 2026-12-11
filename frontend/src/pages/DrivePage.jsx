@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { clearToken, getToken } from '../utils/auth.js'
+import { validateItemName } from '../utils/validation.js'
 
 import { API_URL, FILES_API_URL } from '../config.js'
 
 const SERVER_UNAVAILABLE_MESSAGE = 'Server trenutno nije dostupan. Pokušajte kasnije.'
 const SESSION_EXPIRED_MESSAGE = 'Sesija je istekla. Prijavite se ponovo.'
-const FORBIDDEN_NAME_CHARS = /[/\\]/
 const PAGE_SIZE = 50
 const SORT_FIELDS = ['name', 'size', 'updated_at']
 const SORT_ORDERS = ['asc', 'desc']
@@ -16,24 +16,6 @@ const SORTABLE_COLUMNS = [
   { field: 'size', label: 'Veličina' },
   { field: 'updated_at', label: 'Izmenjeno' },
 ]
-
-function validateFolderName(name) {
-  const value = name.trim()
-  if (!value) return 'Naziv foldera je obavezan.'
-  if (value.length > 255) return 'Naziv foldera može imati najviše 255 karaktera.'
-  if (FORBIDDEN_NAME_CHARS.test(value)) return 'Naziv foldera ne sme sadržati znakove / i \\.'
-  if (/^\.+$/.test(value)) return 'Naziv foldera nije dozvoljen.'
-  return ''
-}
-
-function validateItemName(name) {
-  const value = name.trim()
-  if (!value) return 'Naziv je obavezan.'
-  if (value.length > 255) return 'Naziv može imati najviše 255 karaktera.'
-  if (FORBIDDEN_NAME_CHARS.test(value)) return 'Naziv ne sme sadržati znakove / i \\.'
-  if (/^\.+$/.test(value)) return 'Naziv nije dozvoljen.'
-  return ''
-}
 
 function selectBaseName(e, item) {
   const dot = item.type === 'file' ? item.name.lastIndexOf('.') : -1
@@ -264,7 +246,7 @@ function DrivePage() {
   async function handleCreateFolder(e) {
     e.preventDefault()
 
-    const validationError = validateFolderName(newName)
+    const validationError = validateItemName(newName, 'Naziv foldera')
     setNameError(validationError)
     if (validationError) return
 
@@ -315,6 +297,11 @@ function DrivePage() {
 
     if (!selectedFile) {
       setUploadError('Izaberite datoteku.')
+      return
+    }
+    const fileNameError = validateItemName(selectedFile.name, 'Naziv datoteke')
+    if (fileNameError) {
+      setUploadError(fileNameError)
       return
     }
     if (quota && selectedFile.size > quota.available_bytes) {
@@ -432,7 +419,7 @@ function DrivePage() {
   }
 
   async function saveRename(item) {
-    const validationError = validateItemName(editName)
+    const validationError = validateItemName(editName, 'Naziv')
     if (validationError) {
       setRenameError(validationError)
       return

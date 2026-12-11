@@ -1,17 +1,26 @@
 import re
+import unicodedata
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 NAME_REGEX = re.compile(r"^[A-Za-zČĆŽŠĐčćžšđ' -]{2,50}$")
-EMAIL_REGEX = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+EMAIL_REGEX = re.compile(
+    r"^[A-Za-z0-9_%+-]+(?:\.[A-Za-z0-9_%+-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$"
+)
 OTP_REGEX = re.compile(r"[0-9]{6}")
 
 EMAIL_MAX_LENGTH = 254
+EMAIL_INPUT_MAX_LENGTH = 320
+EMAIL_LOCAL_MAX_LENGTH = 64
+NAME_INPUT_MAX_LENGTH = 100
+PASSWORD_INPUT_MAX_LENGTH = 128
+OTP_INPUT_MAX_LENGTH = 10
 PASSWORD_MIN_LENGTH = 8
 PASSWORD_MAX_LENGTH = 64
 BCRYPT_MAX_BYTES = 72
 MAX_STORAGE_CHANGE_BYTES = 10 * 1024**4
+
 
 NAME_LABELS = {"first_name": "Ime", "last_name": "Prezime"}
 
@@ -20,7 +29,11 @@ def validate_email_value(value: str) -> str:
     value = value.strip().lower()
     if not value:
         raise ValueError("Imejl je obavezan.")
-    if len(value) > EMAIL_MAX_LENGTH or not EMAIL_REGEX.fullmatch(value):
+    if (
+        len(value) > EMAIL_MAX_LENGTH
+        or not EMAIL_REGEX.fullmatch(value)
+        or len(value.split("@")[0]) > EMAIL_LOCAL_MAX_LENGTH
+    ):
         raise ValueError("Imejl nije u ispravnom formatu.")
     return value
 
@@ -40,6 +53,8 @@ def validate_password_strength(value: str) -> str:
         raise ValueError("Lozinka mora imati između 8 i 64 karaktera.")
     if len(value.encode("utf-8")) > BCRYPT_MAX_BYTES:
         raise ValueError("Lozinka je predugačka.")
+    if any(unicodedata.category(char).startswith("C") for char in value):
+        raise ValueError("Lozinka sadrži nedozvoljene znakove.")
     if not (
         re.search(r"[A-Z]", value)
         and re.search(r"[a-z]", value)
@@ -55,11 +70,11 @@ def validate_password_strength(value: str) -> str:
 class RegisterRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    first_name: str
-    last_name: str
-    email: str
-    password: str
-    confirm_password: str
+    first_name: str = Field(max_length=NAME_INPUT_MAX_LENGTH)
+    last_name: str = Field(max_length=NAME_INPUT_MAX_LENGTH)
+    email: str = Field(max_length=EMAIL_INPUT_MAX_LENGTH)
+    password: str = Field(max_length=PASSWORD_INPUT_MAX_LENGTH)
+    confirm_password: str = Field(max_length=PASSWORD_INPUT_MAX_LENGTH)
 
     @field_validator("first_name", "last_name")
     @classmethod
@@ -111,8 +126,8 @@ class CurrentUserResponse(BaseModel):
 class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    email: str
-    password: str
+    email: str = Field(max_length=EMAIL_INPUT_MAX_LENGTH)
+    password: str = Field(max_length=PASSWORD_INPUT_MAX_LENGTH)
 
     @field_validator("email")
     @classmethod
@@ -128,9 +143,9 @@ class LoginRequest(BaseModel):
 class ChangePasswordRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    current_password: str
-    new_password: str
-    confirm_new_password: str
+    current_password: str = Field(max_length=PASSWORD_INPUT_MAX_LENGTH)
+    new_password: str = Field(max_length=PASSWORD_INPUT_MAX_LENGTH)
+    confirm_new_password: str = Field(max_length=PASSWORD_INPUT_MAX_LENGTH)
 
     @field_validator("current_password")
     @classmethod
@@ -157,7 +172,7 @@ class ChangePasswordRequest(BaseModel):
 class PasswordResetRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    email: str
+    email: str = Field(max_length=EMAIL_INPUT_MAX_LENGTH)
 
     @field_validator("email")
     @classmethod
@@ -168,7 +183,7 @@ class PasswordResetRequest(BaseModel):
 class MagicLinkRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    email: str
+    email: str = Field(max_length=EMAIL_INPUT_MAX_LENGTH)
 
     @field_validator("email")
     @classmethod
@@ -180,8 +195,8 @@ class PasswordResetConfirmRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     token: str = Field(min_length=1, max_length=128)
-    new_password: str
-    confirm_new_password: str
+    new_password: str = Field(max_length=PASSWORD_INPUT_MAX_LENGTH)
+    confirm_new_password: str = Field(max_length=PASSWORD_INPUT_MAX_LENGTH)
 
     @field_validator("new_password")
     @classmethod
@@ -200,8 +215,8 @@ class PasswordResetConfirmRequest(BaseModel):
 class VerifyOtpRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    email: str
-    otp: str
+    email: str = Field(max_length=EMAIL_INPUT_MAX_LENGTH)
+    otp: str = Field(max_length=OTP_INPUT_MAX_LENGTH)
 
     @field_validator("email")
     @classmethod
