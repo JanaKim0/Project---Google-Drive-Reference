@@ -34,7 +34,7 @@ function MagicLoginPage() {
       .then(async (response) => {
         const data = await response.json().catch(() => ({}))
         if (response.ok) {
-          saveToken(data.access_token, data.expires_in)
+          await saveToken(data.access_token, data.expires_in)
           navigate('/', { replace: true })
           return
         }

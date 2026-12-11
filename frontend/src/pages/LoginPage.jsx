@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { validateLoginForm, validateOtp } from '../utils/validation.js'
-import { saveToken } from '../utils/auth.js'
+import { getSessionNotice, saveToken } from '../utils/auth.js'
 
 import { API_URL } from '../config.js'
 const SERVER_UNAVAILABLE_MESSAGE = 'Server trenutno nije dostupan. Pokušajte kasnije.'
@@ -23,7 +23,7 @@ function LoginPage() {
   const [form, setForm] = useState({ email: '', password: '' })
   const [otp, setOtp] = useState('')
   const [errors, setErrors] = useState({})
-  const [errorMessage, setErrorMessage] = useState('')
+  const [errorMessage, setErrorMessage] = useState(() => getSessionNotice())
   const [infoMessage, setInfoMessage] = useState(location.state?.message || '')
   const [showResetLink, setShowResetLink] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -92,7 +92,7 @@ function LoginPage() {
     try {
       const { ok, status, data } = await postJson('/login/verify', { email: form.email, otp })
       if (ok) {
-        saveToken(data.access_token, data.expires_in)
+        await saveToken(data.access_token, data.expires_in)
         navigate('/', { replace: true })
         return
       }
