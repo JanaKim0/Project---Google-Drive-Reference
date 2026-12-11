@@ -11,6 +11,7 @@ DEFAULT_MESSAGES = {
     "missing": "Polje je obavezno.",
     "extra_forbidden": "Polje nije dozvoljeno.",
     "string_type": "Polje mora biti tekst.",
+    "string_too_long": "Vrednost je predugačka.",
 }
 
 
