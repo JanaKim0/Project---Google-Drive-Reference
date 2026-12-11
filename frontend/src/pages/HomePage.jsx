@@ -77,8 +77,6 @@ function HomePage() {
 
   return (
     <div>
-      <p>pocetna stranica cheeeeck</p>
-      <p>welcome</p>
       {token ? (
         <>
           <p style={{ color: 'green' }}>
