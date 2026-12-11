@@ -166,6 +166,8 @@ docker build --build-arg VITE_API_URL=http://localhost:8000 -t gdrive-frontend .
 
 Aplikacija je dostupna na `http://localhost:5173` (ovu adresu Gateway dozvoljava u CORS podešavanju).
 
+Ista vrednost `VITE_API_URL` upisuje se i u zaglavlje Content-Security-Policy (`connect-src`), pa aplikacija sme da šalje zahteve samo sopstvenoj adresi i Gateway-u (vidi `docs/zastita-od-xss-i-injection.md`).
+
 ## 6. Provera
 
 ```
