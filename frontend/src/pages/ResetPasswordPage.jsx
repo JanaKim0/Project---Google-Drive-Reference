@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { validateResetPasswordForm } from '../utils/validation.js'
 
 import { API_URL } from '../config.js'
+import { tokenFromHash } from '../utils/linkToken.js'
 const SERVER_UNAVAILABLE_MESSAGE = 'Server trenutno nije dostupan. Pokušajte kasnije.'
 
 function ResetPasswordPage() {
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
-  const [token] = useState(() => searchParams.get('token') || '')
+  const location = useLocation()
+  const [token] = useState(() => tokenFromHash(location.hash))
   const [form, setForm] = useState({ newPassword: '', confirmNewPassword: '' })
   const [errors, setErrors] = useState({})
   const [errorMessage, setErrorMessage] = useState('')
@@ -16,10 +17,10 @@ function ResetPasswordPage() {
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {
-    if (searchParams.has('token')) {
+    if (location.hash) {
       navigate('/reset-password', { replace: true })
     }
-  }, [searchParams, navigate])
+  }, [location.hash, navigate])
 
   if (!token) {
     return (

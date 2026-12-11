@@ -42,9 +42,12 @@ Greška validacije (422) dodatno sadrži poruke po poljima:
 | 401 | Token nedostaje, nije ispravan, istekao je ili je poništen | Niste prijavljeni ili je sesija istekla. |
 | 403 | Administratorski endpoint, a korisnik nema ulogu `admin` | Nemate dozvolu za ovu akciju. |
 | 404 | Putanja ne postoji na Gateway-u | Putanja ne postoji. |
+| 405 | Metoda koju Gateway ne prihvata (dozvoljene su samo `GET`, `HEAD`, `POST`, `PATCH` i `OPTIONS`) | Metoda nije dozvoljena. |
 | 422 | Neispravno telo zahteva ili parametri | Podaci nisu ispravni. (+ `errors`) |
 | 429 | Prekoračeno ograničenje broja zahteva (vidi 5.2); uz odgovor servisa ide zaglavlje `Retry-After` | Previše zahteva. Pokušajte ponovo za minut. |
 | 503 | Files/Notifications servis ne može da proveri token kod Users servisa | Servis za korisnike trenutno nije dostupan. Pokušajte kasnije. |
+
+Svi odgovori Gateway-a imaju zaglavlje `Cache-Control: no-store`, pa pregledač ne čuva tokene, lične podatke ni sadržaj datoteka u kešu. Osetljivi podaci se nikada ne šalju u URL-u (vidi `docs/zastita-podataka-u-prenosu.md`).
 
 
 ### 1.4 Validacija ulaznih podataka
