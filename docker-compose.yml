@@ -110,7 +110,9 @@ services:
     image: gdrive-gateway
     restart: unless-stopped
     ports:
-      - "8000:80"
+      - "8000:443"
+    volumes:
+      - gateway-certs:/etc/nginx/certs
     depends_on:
       users-service:
         condition: service_healthy
@@ -123,7 +125,7 @@ services:
     build:
       context: ./frontend
       args:
-        VITE_API_URL: http://localhost:8000
+        VITE_API_URL: https://localhost:8000
     image: gdrive-frontend
     restart: unless-stopped
     ports:
@@ -137,3 +139,4 @@ volumes:
   cassandra-data:
   rustfs-data:
   mailpit-data:
+  gateway-certs:

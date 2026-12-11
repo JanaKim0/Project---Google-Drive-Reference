@@ -105,6 +105,12 @@ Vrednosti se pri pokretanju kontejnera ubacuju u `gateway/nginx.conf` (šablon s
 | `AUTH_RATE_LIMIT_BURST` | dozvoljeni kratkotrajni višak zahteva | `5` |
 | `API_RATE_LIMIT` | ograničenje zahteva po IP adresi za sve ostale API putanje | `300r/m` |
 | `API_RATE_LIMIT_BURST` | dozvoljeni kratkotrajni višak zahteva za API putanje | `100` |
+| `TLS_CERT_FILE` | putanja do TLS sertifikata u kontejneru | `/etc/nginx/certs/gateway.crt` |
+| `TLS_KEY_FILE` | putanja do privatnog ključa u kontejneru | `/etc/nginx/certs/gateway.key` |
+| `TLS_CERT_HOST` | naziv računara u samopotpisanom sertifikatu | `localhost` |
+| `TLS_CERT_DAYS` | rok važenja samopotpisanog sertifikata (dani) | `365` |
+
+Ako sertifikat i ključ ne postoje, Gateway pri pokretanju pravi samopotpisani sertifikat. Sertifikat i ključ se ne čuvaju u git-u (vidi `docs/zastita-podataka-u-prenosu.md`).
 
 Više o pokretanju Gateway-a: `docs/docker.md`, odeljak 4.
 
@@ -112,7 +118,7 @@ Više o pokretanju Gateway-a: `docs/docker.md`, odeljak 4.
 
 | Parametar | Značenje | Primer |
 |---|---|---|
-| `VITE_API_URL` | adresa API Gateway-a | `http://localhost:8000` |
+| `VITE_API_URL` | adresa API Gateway-a (HTTPS) | `https://localhost:8000` |
 
 Vrednost se ugrađuje u aplikaciju **pri izgradnji** (`npm run build`), a ne pri pokretanju. Za Docker se zadaje kao build parametar u `docker-compose.yml`.
 
@@ -132,7 +138,7 @@ Ako vrednosti nisu zadate, `docker compose up` se ne pokreće i ispisuje koji pa
 | `INTERNAL_API_KEY` (Users) i `INTERNAL_API_KEY` (Files) | ista vrednost, inače Files ne može da rezerviše prostor (otpremanje vraća 503) |
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` (Files) i pristupni podaci RustFS-a | isti; u Docker Compose-u se automatski uzimaju iz korenskog `.env` |
 | `CORS_ALLOWED_ORIGIN` (Gateway) i adresa klijenta | ista adresa, inače pregledač blokira zahteve |
-| `VITE_API_URL` (klijent) i port Gateway-a | klijent mora slati zahteve na adresu Gateway-a |
+| `VITE_API_URL` (klijent) i port Gateway-a | klijent mora slati zahteve na adresu Gateway-a, preko `https://` |
 | `FRONTEND_URL` (Users) i adresa klijenta | ista adresa, inače linkovi u imejlovima ne rade |
 | `MAX_UPLOAD_SIZE_BYTES` (Files) i `client_max_body_size` (Gateway, `101m`) | Gateway mora propuštati nešto veće zahteve od najveće datoteke |
 
