@@ -270,6 +270,7 @@ Korisnik vidi samo svoje stavke – tuđa ili nepostojeća stavka daje **404** (
 | POST | `/api/files/files/{file_id}/versions` | Nova verzija datoteke |
 | PATCH | `/api/files/items/{item_id}` | Preimenovanje foldera ili datoteke |
 | GET | `/api/files/allowed-types` | Dozvoljeni tipovi datoteka |
+| GET | `/api/files/files/{file_id}/integrity` | Provera integriteta sačuvane datoteke |
 
 ### POST /api/files/folders
 
@@ -288,7 +289,7 @@ Parametri: `sort` = `name` \| `size` \| `updated_at` (podrazumevano `name`), `or
 **200** – niz stavki; zaglavlje `X-Total-Count` sadrži ukupan broj stavki:
 ```json
 [{ "id": "...", "name": "plan.pdf", "type": "file", "size": 1024,
-   "content_type": "application/pdf", "created_at": "...", "updated_at": "..." }]
+   "content_type": "application/pdf", "sha256": "9f86d0…", "created_at": "...", "updated_at": "..." }]
 ```
 **404** Folder nije pronađen.
 
@@ -298,29 +299,30 @@ Parametri: `sort` = `name` \| `size` \| `updated_at` (podrazumevano `name`), `or
 
 ### POST /api/files/folders/{folder_id}/files
 
-`multipart/form-data`, polje `file`. Najveća veličina 100 MB. Dozvoljeni su samo tipovi iz `ALLOWED_FILE_EXTENSIONS`, a sadržaj mora odgovarati tipu (vidi 3.1). `content_type` određuje server prema tipu.
+`multipart/form-data`, polje `file`. Najveća veličina 100 MB. Dozvoljeni su samo tipovi iz `ALLOWED_FILE_EXTENSIONS`, a sadržaj mora odgovarati tipu (vidi 3.1). `content_type` određuje server prema tipu. Opciono polje `sha256` – SHA-256 sadržaja koji je izračunao klijent (64 heksadecimalna znaka); vidi 3.2.
 
 | Status | Odgovor |
 |---|---|
-| 201 | `{ "id", "name", "parent_id", "size", "content_type", "version": 1, "created_at", "updated_at" }` |
+| 201 | `{ "id", "name", "parent_id", "size", "content_type", "version": 1, "sha256", "created_at", "updated_at" }` |
+| 400 | Sadržaj datoteke je izmenjen ili oštećen tokom prenosa. Pokušajte ponovo. |
 | 404 | Folder nije pronađen. |
 | 409 | Datoteka sa ovim nazivom već postoji u ovom folderu. |
 | 413 | Datoteka je prevelika. Maksimalna veličina je 100 MB. |
 | 415 | Tip datoteke nije dozvoljen. Dozvoljeni tipovi: … / Sadržaj datoteke ne odgovara tipu .jpg. |
-| 422 | Neispravan naziv datoteke (`errors.file`) |
+| 422 | Neispravan naziv datoteke (`errors.file`) ili format kontrolne sume (`errors.sha256`) |
 | 503 | Skladište ili Users servis trenutno nije dostupan |
 | 507 | Nemate dovoljno slobodnog prostora za ovu datoteku. |
 
 ### POST /api/files/files/{file_id}/versions
 
-`multipart/form-data`, polje `file`. Naziv datoteke ostaje isti, `version` se povećava za 1. Nova verzija mora biti istog tipa kao postojeća datoteka (provera sadržaja prema ekstenziji postojeće datoteke).
+`multipart/form-data`, polje `file`. Naziv datoteke ostaje isti, `version` se povećava za 1. Nova verzija mora biti istog tipa kao postojeća datoteka (provera sadržaja prema ekstenziji postojeće datoteke). Polje `sha256` kao kod otpremanja; nova verzija dobija novu kontrolnu sumu.
 
 | Status | Odgovor |
 |---|---|
 | 200 | Ažurirana datoteka (isti oblik kao kod otpremanja) |
 | 404 | Datoteka nije pronađena. |
 | 409 | Datoteka je u međuvremenu izmenjena. Pokušajte ponovo. |
-| 413 / 415 / 503 / 507 | Kao kod otpremanja |
+| 400 / 413 / 415 / 422 / 503 / 507 | Kao kod otpremanja |
 
 ### PATCH /api/files/items/{item_id}
 
@@ -336,6 +338,21 @@ Telo: `{ "name": "Novi naziv" }`
 ### GET /api/files/allowed-types
 
 **200** `{ "extensions": ["7z", "bmp", "csv", …] }` – tipovi iz `ALLOWED_FILE_EXTENSIONS`; klijent ih koristi za izbor datoteke i proveru pre slanja.
+
+### GET /api/files/files/{file_id}/integrity
+
+Ponovo čita sadržaj datoteke iz object store-a, računa SHA-256 i upoređuje ga sa sačuvanom kontrolnom sumom.
+
+| Status | Odgovor |
+|---|---|
+| 200 | `{ "status": "INTACT" \| "MODIFIED" \| "UNKNOWN", "sha256", "checked_at" }` |
+| 404 | Datoteka nije pronađena. |
+| 409 | Datoteka je u međuvremenu izmenjena. Pokušajte ponovo. (nova verzija otpremljena tokom provere) |
+| 503 | Skladište datoteka trenutno nije dostupno. Pokušajte kasnije. |
+
+- `INTACT` – sadržaj je isti kao pri otpremanju.
+- `MODIFIED` – sadržaj se razlikuje ili objekat ne postoji u object store-u; u log se upisuje greška sa ID-jem datoteke i vlasnika.
+- `UNKNOWN` – datoteka je otpremljena pre uvođenja kontrolnih suma (`sha256` je `null`).
 
 ### 3.1 Provera prava i tipa datoteke
 
@@ -361,6 +378,16 @@ Provera se radi pre rezervisanja prostora i pre upisa u object store, pa odbijen
 **Nova verzija i preimenovanje.** Nova verzija mora imati sadržaj istog tipa kao postojeća datoteka. Preimenovanjem se ne može promeniti ekstenzija datoteke, pa se provera tipa ne može zaobići.
 
 **Log.** Svaki odbijen pokušaj upisuje se u log sa ID-jem korisnika i razlogom (`nedozvoljen tip`, `sadržaj ne odgovara tipu`), bez naziva datoteke.
+
+### 3.2 Integritet datoteka
+
+**Kontrolna suma pri otpremanju.** Pri otpremanju i novoj verziji server računa SHA-256 sadržaja (čitanje u delovima od 1 MB) i čuva ga u polju `sha256` dokumenta datoteke. Suma se vraća u odgovorima i u sadržaju foldera, a na klijentu se prikazuje kao opis (tooltip) naziva datoteke.
+
+**Provera tokom prenosa.** Klijent pre slanja računa SHA-256 pomoću Web Crypto API-ja (`crypto.subtle.digest`) i šalje ga u polju `sha256`. Ako se razlikuje od sume koju je izračunao server, otpremanje se odbija (400), pre rezervisanja prostora i upisa u object store, a u log se upisuje ID korisnika i razlog. Polje nije obavezno – i bez njega server računa i čuva sumu.
+
+**Provera sačuvanog sadržaja.** `GET /files/{file_id}/integrity` (dugme „Proveri integritet“) ponovo čita objekat iz object store-a i upoređuje sumu, pa se otkriva svaka naknadna izmena ili oštećenje sadržaja mimo aplikacije. Pravo provere prolazi kroz zajedničku proveru prava čitanja (`_can_read`).
+
+**Zašto SHA-256.** Kriptografska heš funkcija bez poznatih kolizija: nije praktično napraviti drugi sadržaj sa istom sumom, pa se izmena ne može prikriti. MD5 i SHA-1 se ne koriste jer za njih postoje kolizije.
 
 ## 4. Notifications servis – `/api/notifications`
 

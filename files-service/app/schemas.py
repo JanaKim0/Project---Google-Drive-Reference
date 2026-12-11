@@ -1,5 +1,6 @@
 import unicodedata
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -74,6 +75,7 @@ class ItemResponse(BaseModel):
     type: str
     size: int | None = None
     content_type: str | None = None
+    sha256: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -85,6 +87,7 @@ class FileResponse(BaseModel):
     size: int
     content_type: str
     version: int
+    sha256: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -96,4 +99,10 @@ class PathItem(BaseModel):
 
 class AllowedFileTypesResponse(BaseModel):
     extensions: list[str]
+
+
+class IntegrityResponse(BaseModel):
+    status: Literal["INTACT", "MODIFIED", "UNKNOWN"]
+    sha256: str | None
+    checked_at: datetime
     
