@@ -1,24 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { saveToken } from '../utils/auth.js'
 
 import { API_URL } from '../config.js'
+import { tokenFromHash } from '../utils/linkToken.js'
 const SERVER_UNAVAILABLE_MESSAGE = 'Server trenutno nije dostupan. Pokušajte kasnije.'
 
 function MagicLoginPage() {
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
-  const [token] = useState(() => searchParams.get('token') || '')
+  const location = useLocation()
+  const [token] = useState(() => tokenFromHash(location.hash))
   const [status, setStatus] = useState(token ? 'loading' : 'error')
   const [message, setMessage] = useState(token ? '' : 'Link za prijavu nije ispravan.')
   const [passwordExpired, setPasswordExpired] = useState(false)
   const requestSent = useRef(false)
 
   useEffect(() => {
-    if (searchParams.has('token')) {
+    if (location.hash) {
       navigate('/magic-login', { replace: true })
     }
-  }, [searchParams, navigate])
+  }, [location.hash, navigate])
 
   useEffect(() => {
     if (!token || requestSent.current) {

@@ -26,7 +26,7 @@ def _send_email(to_email: str, subject: str, body: str) -> None:
 
 
 def send_verification_email(to_email: str, first_name: str, token: str) -> None:
-    link = f"{FRONTEND_URL}/verify?token={token}"
+    link = f"{FRONTEND_URL}/verify#token={token}"
     _send_email(
         to_email,
         "Potvrda registracije",
@@ -48,7 +48,7 @@ def send_otp_email(to_email: str, first_name: str, otp: str) -> None:
 
 
 def send_password_reset_email(to_email: str, first_name: str, token: str) -> None:
-    link = f"{FRONTEND_URL}/reset-password?token={token}"
+    link = f"{FRONTEND_URL}/reset-password#token={token}"
     _send_email(
         to_email,
         "Resetovanje lozinke",
@@ -60,7 +60,7 @@ def send_password_reset_email(to_email: str, first_name: str, token: str) -> Non
 
 
 def send_magic_link_email(to_email: str, first_name: str, token: str) -> None:
-    link = f"{FRONTEND_URL}/magic-login?token={token}"
+    link = f"{FRONTEND_URL}/magic-login#token={token}"
     _send_email(
         to_email,
         "Prijava putem magičnog linka",

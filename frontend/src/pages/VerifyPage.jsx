@@ -1,26 +1,28 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 
 import { API_URL } from '../config.js'
+import { tokenFromHash } from '../utils/linkToken.js'
 
 function VerifyPage() {
-  const [searchParams] = useSearchParams()
-  const [status, setStatus] = useState('loading')
-  const [message, setMessage] = useState('')
+  const location = useLocation()
+  const navigate = useNavigate()
+  const [token] = useState(() => tokenFromHash(location.hash))
+  const [status, setStatus] = useState(token ? 'loading' : 'error')
+  const [message, setMessage] = useState(token ? '' : 'Link za potvrdu nije ispravan.')
   const requestSent = useRef(false)
 
   useEffect(() => {
-    if (requestSent.current) {
+    if (location.hash) {
+      navigate('/verify', { replace: true })
+    }
+  }, [location.hash, navigate])
+
+  useEffect(() => {
+    if (!token || requestSent.current) {
       return
     }
     requestSent.current = true
-
-    const token = searchParams.get('token')
-    if (!token) {
-      setStatus('error')
-      setMessage('Link za potvrdu nije ispravan.')
-      return
-    }
 
     fetch(`${API_URL}/verify`, {
       method: 'POST',
@@ -41,7 +43,7 @@ function VerifyPage() {
         setStatus('error')
         setMessage('Server trenutno nije dostupan. Pokušajte kasnije.')
       })
-  }, [searchParams])
+  }, [token])
 
   return (
     <div>
