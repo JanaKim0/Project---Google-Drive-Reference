@@ -1,11 +1,9 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, Request, Response, status
 from fastapi.exceptions import RequestValidationError
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.config import FRONTEND_URL
 from app.db import client, ensure_indexes
 from app.routes import router
 
@@ -13,6 +11,7 @@ DEFAULT_MESSAGES = {
     "missing": "Polje je obavezno.",
     "extra_forbidden": "Polje nije dozvoljeno.",
     "string_type": "Polje mora biti tekst.",
+    "string_too_long": "Vrednost je predugačka.",
 }
 
 
@@ -24,15 +23,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Users Service", lifespan=lifespan)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[FRONTEND_URL],
-    allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type"],
-)
-
 app.include_router(router)
-
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
@@ -55,9 +46,10 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 
 
 @app.get("/health")
-def health():
+def health(response: Response):
     try:
         client.admin.command("ping")
         return {"status": "ok", "database": "ok"}
     except Exception:
-        return {"status": "ok", "database": "unavailable"}
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        return {"status": "unavailable", "database": "unavailable"}

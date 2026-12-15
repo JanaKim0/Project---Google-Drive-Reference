@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import bcrypt
 import jwt
 
-from app.config import JWT_ALGORITHM, JWT_EXPIRE_MINUTES, JWT_SECRET
+from app.config import JWT_ALGORITHM, JWT_EXPIRE_MINUTES, JWT_SECRET, PASSWORD_MAX_AGE_MINUTES
 
 
 def hash_password(password: str) -> str:
@@ -40,6 +40,15 @@ def verify_otp(otp: str, otp_hash: str) -> bool:
     return verify_password(otp, otp_hash)
 
 
+def is_password_expired(password_changed_at: datetime | None) -> bool:
+    if password_changed_at is None:
+        return False
+    return datetime.now(timezone.utc) - password_changed_at >= timedelta(minutes=PASSWORD_MAX_AGE_MINUTES)
+
+
+TOKEN_REQUIRED_CLAIMS = ["sub", "role", "iat", "exp", "jti"]
+
+
 def create_access_token(user_id: str, role: str) -> str:
     now = datetime.now(timezone.utc)
     payload = {
@@ -47,5 +56,15 @@ def create_access_token(user_id: str, role: str) -> str:
         "role": role,
         "iat": now,
         "exp": now + timedelta(minutes=JWT_EXPIRE_MINUTES),
+        "jti": secrets.token_urlsafe(16),
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+
+def decode_access_token(token: str) -> dict:
+    return jwt.decode(
+        token,
+        JWT_SECRET,
+        algorithms=[JWT_ALGORITHM],
+        options={"require": TOKEN_REQUIRED_CLAIMS},
+    )
