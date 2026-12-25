@@ -14,7 +14,7 @@ Klijentska aplikacija komunicira sa API Gateway-om isključivo preko **HTTPS** p
 
 Zahtev poslat preko `http://` na port Gateway-a ne obrađuje se, već se odgovara preusmerenjem `301` na istu adresu sa `https://`. Klijentska aplikacija uvek šalje zahteve na `https://` adresu (`VITE_API_URL`), pa se podaci nikada ne šalju nešifrovano.
 
-Komunikacija Gateway-a sa servisima odvija se unutar Docker mreže i nije deo ovog zahteva.
+Komunikacija Gateway-a sa servisima odvija se unutar Docker mreže. Sertifikati za nju opisani su u odeljku 6.
 
 ## 2. Sertifikat
 
@@ -73,3 +73,32 @@ curl -k -i -X DELETE https://localhost:8000/api/files/items/1
 ```
 
 Prva komanda vraća `200` i zaglavlja `Strict-Transport-Security` i `Cache-Control: no-store`, druga `301` sa `Location: https://localhost:8000/health`, a treća `405`.
+
+## 6. Interni sertifikati
+
+Servisi imaju svoje sertifikate, da bi mogli da potvrde identitet jedni drugima. Izdaje ih naš interni sertifikacioni autoritet (CA). Servis veruje samo sertifikatima koje je potpisao taj CA.
+
+Sertifikate pravi kontejner `certs` (skripta `certs/generate-certs.sh`). Pokreće se pre servisa, napravi sertifikate i ugasi se. Nema pristup mreži.
+
+- **CA** – važi 10 godina i sme samo da potpisuje sertifikate servisa.
+- **Sertifikat servisa** – važi godinu dana i izdat je za naziv servisa u Docker mreži, na primer `users-service`.
+- **Gateway** – ima samo klijentski sertifikat, jer on poziva servise, a oni njega ne pozivaju.
+
+Svaki servis ima svoj volume i u njemu tri fajla:
+
+| Fajl | Čemu služi |
+|---|---|
+| `service.key` | privatni ključ servisa, čita ga samo taj servis |
+| `service.crt` | sertifikat servisa |
+| `ca.crt` | sertifikat CA, za proveru drugih servisa |
+
+Privatni ključ CA je u posebnom volume-u `internal-ca` i nijedan servis nema pristup njemu. Zato servis koji je provaljen ne može da napravi lažan sertifikat. Ključevi se ne nalaze u git-u ni u Docker image-ima.
+
+**Obnavljanje.** Pri svakom `docker compose up` skripta proverava sertifikate. Ispravni se ne menjaju, a novi se prave ako sertifikat nedostaje, ističe za manje od 30 dana ili ga nije izdao naš CA.
+
+**Provera:**
+
+```
+docker compose logs certs
+docker compose exec users-service ls -l /certs
+```
