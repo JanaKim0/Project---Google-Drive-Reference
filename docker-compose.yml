@@ -61,6 +61,18 @@ services:
     volumes:
       - mailpit-data:/data
 
+  certs:
+    build: ./certs
+    image: gdrive-certs
+    restart: "no"
+    network_mode: none
+    volumes:
+      - internal-ca:/ca
+      - users-certs:/certs/users-service
+      - files-certs:/certs/files-service
+      - notifications-certs:/certs/notifications-service
+      - gateway-internal-certs:/certs/gateway
+
   users-service:
     build: ./users-service
     image: gdrive-users-service
@@ -68,7 +80,11 @@ services:
     env_file: users-service/.env.docker
     ports:
       - "8001:8001"
+    volumes:
+      - users-certs:/certs:ro
     depends_on:
+      certs:
+        condition: service_completed_successfully
       mongo:
         condition: service_healthy
       mailpit:
@@ -84,7 +100,11 @@ services:
       S3_SECRET_KEY: ${RUSTFS_SECRET_KEY:?RUSTFS_SECRET_KEY nije podesen u .env}
     ports:
       - "8002:8002"
+    volumes:
+      - files-certs:/certs:ro
     depends_on:
+      certs:
+        condition: service_completed_successfully
       mongo:
         condition: service_healthy
       rustfs:
@@ -99,7 +119,11 @@ services:
     env_file: notifications-service/.env.docker
     ports:
       - "8003:8003"
+    volumes:
+      - notifications-certs:/certs:ro
     depends_on:
+      certs:
+        condition: service_completed_successfully
       cassandra:
         condition: service_healthy
       users-service:
@@ -113,7 +137,10 @@ services:
       - "8000:443"
     volumes:
       - gateway-certs:/etc/nginx/certs
+      - gateway-internal-certs:/etc/nginx/internal-certs:ro
     depends_on:
+      certs:
+        condition: service_completed_successfully
       users-service:
         condition: service_healthy
       files-service:
@@ -140,3 +167,8 @@ volumes:
   rustfs-data:
   mailpit-data:
   gateway-certs:
+  internal-ca:
+  users-certs:
+  files-certs:
+  notifications-certs:
+  gateway-internal-certs:
