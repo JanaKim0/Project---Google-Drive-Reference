@@ -1,64 +1,40 @@
 # Zaštita od XSS i injection napada
 
-Zaštita je slojevita: ulazni podaci se proveravaju (validacija), u baze ulaze samo kao podaci (nikada kao deo upita), na stranici se prikazuju samo kao tekst (enkodovanje izlaza), a pregledač zaglavljem Content-Security-Policy ne dozvoljava izvršavanje koda koji nije deo aplikacije.
+Kod ovih napada korisnik umesto običnog podatka pošalje kod i pokuša da ga sistem izvrši. Zato podatke korisnika proveravamo pri unosu, u baze ih šaljemo odvojeno od upita, a na stranici ih prikazujemo samo kao tekst.
 
-## 1. Validacija ulaza
+## Provera unosa
 
-Pravila za sva polja (whitelist, dužine, numerički opsezi, zabranjeni nevidljivi znakovi) opisana su u `docs/api.md`, odeljak 1.4. Provera na serveru je uvek merodavna, a ista pravila se proveravaju i na klijentu pre slanja.
+Za svako polje je određeno koji su znakovi dozvoljeni i kolika je najveća dužina. Nepoznata polja se odbijaju. Provera postoji i na klijentu, ali je važna ona na serveru, jer se klijent može zaobići. Pravila su u `docs/api.md`.
 
-## 2. Injection
+## Injection
 
-| Vrsta | Zaštita |
-|---|---|
-| NoSQL (MongoDB) | Telo svakog zahteva je Pydantic šema sa `extra="forbid"` i tipiziranim poljima. Vrednosti u upite ulaze kao tekst ili ceo broj, pa se operator poput `{"$ne": ""}` ne može podmetnuti umesto vrednosti (422). Identifikatori se pretvaraju u `ObjectId`, a polja za sortiranje se biraju iz fiksnog skupa. |
-| CQL (Cassandra) | Svi upiti koriste pripremljene izraze (prepared statements) sa parametrima `?`; korisnički podaci se nikada ne spajaju u tekst upita. |
-| Zaglavlja imejla | Imejlovi su običan tekst (`EmailMessage.set_content`); ime i imejl primaoca prolaze whitelist validaciju, pa se novi red ne može podmetnuti u zaglavlje. |
-| Log injection | U log se upisuju samo identifikatori iz baze, HTTP statusi i greške sistema, a ne tekst koji unosi korisnik. |
-| Putanje u object store-u | Ključ datoteke je `<id vlasnika>/<nasumičan UUID>`; naziv datoteke koji zadaje korisnik se ne koristi kao putanja. |
+MongoDB: svako polje ima svoj tip. Ako neko umesto lozinke pošalje `{"$ne": ""}`, server odbija zahtev, jer očekuje tekst.
 
-## 3. Enkodovanje izlaza (XSS)
+Cassandra: koriste se pripremljeni upiti (prepared statements). Podatak korisnika se šalje odvojeno i nikada nije deo teksta upita.
 
-- Svi podaci koje unosi korisnik (ime, nazivi foldera i datoteka, putanja, notifikacije, imejlovi u administraciji, poruke o grešci sa servera) prikazuju se u JSX-u kao tekst. React ih automatski enkoduje (`<` postaje `&lt;` itd.), pa se nikada ne tumače kao HTML.
-- U aplikaciji se ne koriste `dangerouslySetInnerHTML`, `innerHTML`, `eval` ni linkovi (`href`) sastavljeni od korisničkih podataka.
-- Servisi odgovaraju isključivo JSON-om (`application/json`), a zaglavlje `X-Content-Type-Options: nosniff` sprečava da pregledač odgovor protumači kao HTML ili skript.
-- Imejlovi se šalju kao običan tekst, ne kao HTML.
+Imejlovi: šalju se kao običan tekst. Ime i adresa se proveravaju, pa se ne može dodati novi red u zaglavlje.
 
-## 4. Content Security Policy
+Logovi: ne upisujemo tekst koji je uneo korisnik, pa niko ne može da napravi lažan red u logu.
 
-### Klijentska aplikacija (`frontend/nginx.conf`)
+Datoteke: u RustFS-u se čuvaju pod nasumičnim nazivom. Naziv koji je zadao korisnik ne koristi se kao putanja.
 
-```
-default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self';
-connect-src 'self' <adresa Gateway-a>; object-src 'none'; base-uri 'self'; form-action 'self';
-frame-ancestors 'none'
-```
+## XSS
 
-| Direktiva | Značenje |
-|---|---|
-| `script-src 'self'` | izvršavaju se samo skript fajlovi same aplikacije; inline skriptovi (`<script>…</script>`, `onerror="…"`, `javascript:` linkovi) i `eval` se blokiraju |
-| `style-src 'self'`, `img-src 'self'`, `font-src 'self'` | stilovi, slike i fontovi samo sa sopstvene adrese |
-| `connect-src 'self' <Gateway>` | `fetch` sme da šalje zahteve samo aplikaciji i API Gateway-u – čak i ako bi se tuđi skript izvršio, ne bi mogao da pošalje token na drugi server |
-| `object-src 'none'` | zabranjeni dodaci (`<object>`, `<embed>`) |
-| `base-uri 'self'`, `form-action 'self'` | ne može se podmetnuti `<base>` niti forma koja šalje podatke na drugu adresu |
-| `frame-ancestors 'none'` | stranica se ne može ugraditi u tuđi sajt (clickjacking); isto važi i `X-Frame-Options: DENY` |
+React sve podatke prikazuje kao tekst. Ako neko nazove folder `<script>`, na stranici se vidi taj tekst, ali se ništa ne izvršava. U kodu ne koristimo `dangerouslySetInnerHTML`, `innerHTML` ni `eval`.
 
-Adresa Gateway-a nije zakucana: pri izgradnji image-a uzima se iz `VITE_API_URL` (ista vrednost koju koristi aplikacija) i upisuje u `nginx.conf` preko šablona (`/etc/nginx/templates/`).
+Servisi vraćaju samo JSON. Zaglavlje `X-Content-Type-Options: nosniff` ne dozvoljava pregledaču da odgovor protumači kao HTML.
 
-React postavlja `style={{…}}` preko JavaScript-a (CSSOM), a ne kao `style` atribut u HTML-u, pa mu `style-src 'self'` ne smeta; Vite pri izgradnji ceo CSS izdvaja u fajlove.
+## Content Security Policy
 
-Zaglavlje važi za aplikaciju koju služi nginx (Docker). Razvojni server (`npm run dev`) ga ne šalje.
+CSP je zaglavlje koje pregledaču govori šta stranica sme da učita. To je dodatna zaštita, ako bi neki skript ipak dospeo na stranicu.
 
-### API Gateway (`gateway/nginx.conf`)
+Podešen je u `frontend/nginx.conf`:
 
-```
-default-src 'none'; frame-ancestors 'none'
-```
+- skriptovi, stilovi i slike se učitavaju samo sa naše adrese
+- skript upisan direktno u HTML se ne izvršava
+- zahtevi se šalju samo našoj aplikaciji i Gateway-u, pa skript ne može da pošalje token na drugi server
+- stranica ne može da se otvori unutar tuđeg sajta (zaštita od clickjacking-a)
 
-Ako se odgovor API-ja otvori direktno u pregledaču, u njemu se ništa ne izvršava i ne učitava. Na `fetch` zahteve aplikacije (CORS) ovo ne utiče.
+Gateway u svojim odgovorima zabranjuje učitavanje bilo čega, jer vraća samo podatke.
 
-## 5. Pravila za dalji razvoj
-
-- Korisničke podatke prikazivati samo kao tekst u JSX-u; ne koristiti `dangerouslySetInnerHTML` ni `innerHTML`.
-- Ne dodavati inline skriptove ni `eval`; ako bude potreban novi spoljni resurs, dodati njegovu adresu u CSP umesto `'unsafe-inline'`.
-- Preuzimanje datoteka (kada bude implementirano) vraćati sa `Content-Disposition: attachment` i `X-Content-Type-Options: nosniff`, kako se otpremljen `.html` ili `.svg` ne bi otvorio kao stranica aplikacije.
-- Nove upite u Cassandri pisati samo kao pripremljene izraze, a u MongoDB-u prosleđivati samo validirane, tipizirane vrednosti.
+CSP važi za aplikaciju u Docker-u. Razvojni server (`npm run dev`) ga ne šalje.

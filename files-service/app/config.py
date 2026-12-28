@@ -1,3 +1,5 @@
+import os
+
 from dotenv import load_dotenv
 
 from app.env import ConfigReader
@@ -8,7 +10,13 @@ config = ConfigReader()
 
 MONGO_URI = config.url("MONGO_URI", ("mongodb://", "mongodb+srv://"))
 MONGO_DB_NAME = config.text("MONGO_DB_NAME")
-USERS_SERVICE_URL = config.url("USERS_SERVICE_URL")
+
+TLS_ENABLED = "TLS_CA_FILE" in os.environ
+TLS_CA_FILE = config.text("TLS_CA_FILE") if TLS_ENABLED else ""
+TLS_CERT_FILE = config.text("TLS_CERT_FILE") if TLS_ENABLED else ""
+TLS_KEY_FILE = config.text("TLS_KEY_FILE") if TLS_ENABLED else ""
+
+USERS_SERVICE_URL = config.url("USERS_SERVICE_URL", ("https://",) if TLS_ENABLED else ("http://",))
 USERS_SERVICE_TIMEOUT_SECONDS = config.number("USERS_SERVICE_TIMEOUT_SECONDS")
 
 S3_ENDPOINT = config.address("S3_ENDPOINT")

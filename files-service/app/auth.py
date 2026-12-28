@@ -7,12 +7,20 @@ Files i Notifications servis koriste isti modul: jedan deljeni HTTP klijent
   ili neispravan odgovor       -> korisniku 503 (fail closed)
 """
 import logging
+import ssl
 
 import httpx
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from app.config import USERS_SERVICE_TIMEOUT_SECONDS, USERS_SERVICE_URL
+from app.config import (
+    TLS_CA_FILE,
+    TLS_CERT_FILE,
+    TLS_ENABLED,
+    TLS_KEY_FILE,
+    USERS_SERVICE_TIMEOUT_SECONDS,
+    USERS_SERVICE_URL,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +29,19 @@ USERS_UNAVAILABLE_MESSAGE = "Servis za korisnike trenutno nije dostupan. Pokuša
 TOO_MANY_REQUESTS_MESSAGE = "Previše zahteva. Pokušajte ponovo za minut."
 
 bearer_scheme = HTTPBearer(auto_error=False)
-users_client = httpx.Client(base_url=USERS_SERVICE_URL, timeout=USERS_SERVICE_TIMEOUT_SECONDS)
+
+
+def _create_users_client() -> httpx.Client:
+    """Pravi klijenta koji veruje samo našem CA i predstavlja se sertifikatom servisa."""
+    if not TLS_ENABLED:
+        return httpx.Client(base_url=USERS_SERVICE_URL, timeout=USERS_SERVICE_TIMEOUT_SECONDS)
+
+    context = ssl.create_default_context(cafile=TLS_CA_FILE)
+    context.load_cert_chain(TLS_CERT_FILE, TLS_KEY_FILE)
+    return httpx.Client(base_url=USERS_SERVICE_URL, timeout=USERS_SERVICE_TIMEOUT_SECONDS, verify=context)
+
+
+users_client = _create_users_client()
 
 
 def _unauthorized() -> HTTPException:

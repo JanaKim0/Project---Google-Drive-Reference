@@ -1,104 +1,59 @@
 # Zaštita podataka u prenosu
 
-Klijentska aplikacija komunicira sa API Gateway-om isključivo preko **HTTPS** protokola. Lozinke, OTP kodovi, tokeni i sadržaj datoteka putuju šifrovano, pa ih niko na mreži ne može pročitati ni izmeniti.
+Svi podaci između klijentske aplikacije, Gateway-a i servisa putuju preko HTTPS-a. Zato niko na mreži ne može da pročita ni izmeni lozinke, tokene i datoteke.
 
-## 1. HTTPS na API Gateway-u
+## Klijent i Gateway
 
-| Podešavanje | Vrednost |
-|---|---|
-| Adresa | `https://localhost:8000` (port u kontejneru `443`) |
-| Protokoli | samo TLS 1.2 i TLS 1.3 (SSL, TLS 1.0 i TLS 1.1 su odbijeni) |
-| Šifre | samo ECDHE razmena ključeva (forward secrecy) sa AES-GCM ili ChaCha20-Poly1305 |
-| Session tickets | isključeni |
-| HSTS | `Strict-Transport-Security: max-age=31536000` u svim odgovorima |
+Klijentska aplikacija šalje zahteve samo na `https://localhost:8000`. Ako neko pošalje zahtev preko `http://`, Gateway ga preusmerava na `https://`.
 
-Zahtev poslat preko `http://` na port Gateway-a ne obrađuje se, već se odgovara preusmerenjem `301` na istu adresu sa `https://`. Klijentska aplikacija uvek šalje zahteve na `https://` adresu (`VITE_API_URL`), pa se podaci nikada ne šalju nešifrovano.
+Dozvoljeni su samo TLS 1.2 i TLS 1.3, jer starije verzije nisu bezbedne. Gateway šalje i zaglavlje HSTS, koje pregledaču govori da ubuduće koristi samo HTTPS.
 
-Komunikacija Gateway-a sa servisima odvija se unutar Docker mreže. Sertifikati za nju opisani su u odeljku 6.
+## Sertifikat Gateway-a
 
-## 2. Sertifikat
+Gateway koristi samopotpisani sertifikat. Pravi ga skripta `gateway/generate-cert.sh` pri prvom pokretanju, a važi godinu dana. Čuva se u volume-u `gateway-certs`, a ne u git-u.
 
-Za lokalni razvoj koristi se **samopotpisani sertifikat**:
+Pregledač ne veruje samopotpisanom sertifikatu. Zato pre prvog korišćenja treba otvoriti `https://localhost:8000/health` i prihvatiti upozorenje.
 
-- pravi ga skripta `gateway/generate-cert.sh` pri pokretanju kontejnera, pre pokretanja nginx-a, samo ako sertifikat i ključ ne postoje;
-- ključ je ECDSA P-256, sertifikat važi `TLS_CERT_DAYS` dana (podrazumevano 365) i izdat je za `TLS_CERT_HOST` (podrazumevano `localhost`) i `127.0.0.1`;
-- privatni ključ ima prava `600` i nikada ne napušta kontejner;
-- sertifikat i ključ čuvaju se u Docker volume-u `gateway-certs`, pa ostaju isti posle ponovnog pokretanja; ne nalaze se u git-u ni u Docker image-u.
+Ako treba napraviti novi sertifikat, treba zaustaviti sistem, obrisati volume `gdrive_gateway-certs` i ponovo pokrenuti sistem.
 
-Ako postoji samo sertifikat ili samo ključ, Gateway se ne pokreće i ispisuje grešku.
+## Osetljivi podaci
 
-**Novi sertifikat:** obrisati volume (`docker compose down`, pa `docker volume rm <projekat>_gateway-certs`) i ponovo pokrenuti sistem.
+Lozinke, kodovi i tokeni se nikada ne šalju u URL-u, jer se URL čuva u logovima i istoriji pregledača. Šalju se u telu `POST` zahteva, a token za prijavu u zaglavlju `Authorization`. `GET` zahtevi služe samo za čitanje.
 
-**Sopstveni sertifikat** (npr. izdat od sertifikacionog tela): u volume ili folder montiran na `/etc/nginx/certs` staviti `gateway.crt` i `gateway.key`, ili putanje zadati promenljivama `TLS_CERT_FILE` i `TLS_KEY_FILE`. Tada se samopotpisani sertifikat ne pravi.
+U linkovima iz imejlova token je iza znaka `#`. Taj deo adrese pregledač ne šalje serveru. Stranica pročita token, ukloni ga iz adrese i pošalje u telu `POST` zahteva.
 
-## 3. Prihvatanje sertifikata u pregledaču
+Gateway dozvoljava samo metode `GET`, `HEAD`, `POST`, `PATCH` i `OPTIONS`. Ostale odbija sa `405`. U odgovore dodaje `Cache-Control: no-store`, da pregledač ne bi čuvao osetljive podatke.
 
-Samopotpisanom sertifikatu pregledač ne veruje automatski. Pre prvog korišćenja klijentske aplikacije:
+## Sertifikati servisa
 
-1. Otvoriti `https://localhost:8000/health`.
-2. Na upozorenju izabrati „Napredno“ → „Nastavi na localhost (nebezbedno)“.
-3. Prikazuje se `{"status":"ok","service":"api-gateway"}`; zatim otvoriti klijentsku aplikaciju `http://localhost:5173`.
+Servisi imaju svoje sertifikate, da bi mogli da potvrde identitet jedni drugima. Izdaje ih naš interni sertifikacioni autoritet (CA), a servisi veruju samo sertifikatima koje je on potpisao.
 
-Bez ovog koraka pregledač blokira zahteve aplikacije ka API-ju. Postupak se ponavlja samo kada se napravi novi sertifikat.
+Sertifikate pravi kontejner `certs`. Pokreće se pre servisa, napravi sertifikate i ugasi se. Sertifikat CA važi 10 godina, a sertifikati servisa godinu dana.
 
-## 4. Osetljivi parametri i HTTP metode
+Svaki servis ima pristup samo svom privatnom ključu. Ključ CA je odvojen i nijedan servis ne može da ga pročita. Zato provaljen servis ne može da napravi lažan sertifikat.
 
-Osetljivi podaci se nikada ne šalju kao parametri u URL-u, jer se URL upisuje u logove servera, istoriju pregledača i zaglavlje `Referer`. Šalju se u telu `POST` zahteva (JSON) ili u zaglavlju `Authorization`.
+Pri svakom `docker compose up` proverava se da li su sertifikati ispravni. Novi se prave ako sertifikat nedostaje ili ističe za manje od 30 dana. Posle toga treba pokrenuti `docker compose restart`, jer servis čita sertifikat samo pri pokretanju.
 
-| Podatak | Endpoint | Metoda | Gde se šalje |
-|---|---|---|---|
-| Lozinka | `/api/users/register`, `/api/users/login` | `POST` | telo zahteva |
-| OTP kod | `/api/users/login/verify` | `POST` | telo zahteva |
-| Stara i nova lozinka | `/api/users/users/me/password` | `POST` | telo zahteva |
-| Token za potvrdu naloga | `/api/users/verify` | `POST` | telo zahteva |
-| Token za resetovanje lozinke i nova lozinka | `/api/users/password-reset/confirm` | `POST` | telo zahteva |
-| Token magičnog linka | `/api/users/login/magic-link/verify` | `POST` | telo zahteva |
-| Pristupni token (JWT) | svi endpointi koji zahtevaju prijavu | sve | zaglavlje `Authorization: Bearer ...` |
-| Pristupni token (JWT) u odgovoru | `/api/users/login/verify`, `/api/users/login/magic-link/verify` | `POST` | telo odgovora |
+## HTTPS između servisa
 
-`GET` zahtevi služe samo za čitanje i u URL-u sadrže samo neosetljive parametre (`limit`, `offset`, `sort`, `order`, `status`) i identifikatore. Izmene stanja idu preko `POST` i `PATCH`.
+Servisi rade samo preko HTTPS-a i proveravaju sertifikate u oba smera. To se zove mTLS.
 
-**Linkovi u imejlovima.** Token se u linku nalazi iza znaka `#`, na primer `http://localhost:5173/verify#token=...` (isto za `/reset-password` i `/magic-login`). Deo URL-a iza `#` pregledač nikada ne šalje serveru, pa token ne završava u logovima klijentske aplikacije ni Gateway-a. Stranica pročita token, odmah ga ukloni iz adresne linije i istorije pregledača, a zatim ga šalje u telu `POST` zahteva. Token je jednokratan i u bazi se čuva samo njegov heš.
+Kada Files poziva Users servis, Files proverava da li je to stvarno Users, a Users proverava da li pozivalac ima sertifikat našeg CA. Ako provera ne uspe, veza se prekida.
 
-**Keširanje.** Gateway u sve odgovore dodaje `Cache-Control: no-store`, pa pregledač i posrednici ne čuvaju tokene, lične podatke ni sadržaj datoteka.
+Isto važi kada Notifications poziva Users servis i kada Gateway poziva bilo koji servis. Zato servisu ne može da se pristupi mimo Gateway-a, čak ni ako je njegov port otvoren.
 
-**Dozvoljene metode.** Gateway prihvata samo `GET`, `HEAD`, `POST`, `PATCH` i `OPTIONS`. Za ostale metode (`PUT`, `DELETE`, `TRACE`...) odgovara `405` (`{"detail":"Metoda nije dozvoljena."}`) i zahtev ne prosleđuje servisima. Ako se postojećoj putanji pošalje pogrešna metoda (npr. `GET /api/users/login`), servis odgovara `405`, pa se lozinka ne može poslati u URL-u.
+Sertifikat potvrđuje koji servis šalje zahtev, a ne koji korisnik. Zato se JWT token i `X-Internal-Api-Key` i dalje proveravaju.
 
-## 5. Provera
+## Provera
 
 ```
-curl -k -i https://localhost:8000/health
-curl -i http://localhost:8000/health
-curl -k -i -X DELETE https://localhost:8000/api/files/items/1
+curl -k https://localhost:8000/api/files/health
 ```
 
-Prva komanda vraća `200` i zaglavlja `Strict-Transport-Security` i `Cache-Control: no-store`, druga `301` sa `Location: https://localhost:8000/health`, a treća `405`.
-
-## 6. Interni sertifikati
-
-Servisi imaju svoje sertifikate, da bi mogli da potvrde identitet jedni drugima. Izdaje ih naš interni sertifikacioni autoritet (CA). Servis veruje samo sertifikatima koje je potpisao taj CA.
-
-Sertifikate pravi kontejner `certs` (skripta `certs/generate-certs.sh`). Pokreće se pre servisa, napravi sertifikate i ugasi se. Nema pristup mreži.
-
-- **CA** – važi 10 godina i sme samo da potpisuje sertifikate servisa.
-- **Sertifikat servisa** – važi godinu dana i izdat je za naziv servisa u Docker mreži, na primer `users-service`.
-- **Gateway** – ima samo klijentski sertifikat, jer on poziva servise, a oni njega ne pozivaju.
-
-Svaki servis ima svoj volume i u njemu tri fajla:
-
-| Fajl | Čemu služi |
-|---|---|
-| `service.key` | privatni ključ servisa, čita ga samo taj servis |
-| `service.crt` | sertifikat servisa |
-| `ca.crt` | sertifikat CA, za proveru drugih servisa |
-
-Privatni ključ CA je u posebnom volume-u `internal-ca` i nijedan servis nema pristup njemu. Zato servis koji je provaljen ne može da napravi lažan sertifikat. Ključevi se ne nalaze u git-u ni u Docker image-ima.
-
-**Obnavljanje.** Pri svakom `docker compose up` skripta proverava sertifikate. Ispravni se ne menjaju, a novi se prave ako sertifikat nedostaje, ističe za manje od 30 dana ili ga nije izdao naš CA.
-
-**Provera:**
+Odgovor sadrži `"users_service":"ok"`. To znači da rade veze od Gateway-a do Files servisa i od Files do Users servisa.
 
 ```
-docker compose logs certs
-docker compose exec users-service ls -l /certs
+curl -k https://localhost:8001/health
 ```
+
+Ova komanda ne uspeva, jer `curl` nema naš sertifikat.
