@@ -12,6 +12,7 @@ ENV USERS_SERVICE_ADDRESS=users-service:8001 \
     TLS_KEY_FILE=/etc/nginx/certs/gateway.key \
     TLS_CERT_HOST=localhost \
     TLS_CERT_DAYS=365 \
+    INTERNAL_CERTS_DIR=/etc/nginx/internal-certs \
     NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 
 RUN apk add --no-cache openssl

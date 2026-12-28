@@ -2,6 +2,8 @@
 
 Klijentska aplikacija šalje zahteve samo API Gateway-u, a on ih prosleđuje servisima. Servisi međusobno komuniciraju sinhrono, preko REST API-ja.
 
+Sva ova komunikacija ide preko HTTPS-a. Servisi pri tome proveravaju sertifikate jedni drugih (vidi `docs/zastita-podataka-u-prenosu.md`).
+
 ## Sinhrona komunikacija
 
 Koristimo je kada servis ne može da nastavi bez odgovora.
