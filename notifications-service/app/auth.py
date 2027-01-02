@@ -21,6 +21,7 @@ from app.config import (
     USERS_SERVICE_TIMEOUT_SECONDS,
     USERS_SERVICE_URL,
 )
+from app.security_log import client_ip, log_security_event
 
 logger = logging.getLogger(__name__)
 
@@ -31,14 +32,44 @@ TOO_MANY_REQUESTS_MESSAGE = "Previše zahteva. Pokušajte ponovo za minut."
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
+class UsersServiceTransport(httpx.HTTPTransport):
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        ip = client_ip()
+        if ip:
+            request.headers["X-Real-IP"] = ip
+        try:
+            return super().handle_request(request)
+        except httpx.TransportError as e:
+            _log_tls_failure(e)
+            raise
+
+
+def _log_tls_failure(error: BaseException | None) -> None:
+    while error is not None:
+        if isinstance(error, ssl.SSLError):
+            log_security_event(
+                "TLS_CONNECTION_FAILED", direction="OUTGOING", target="users", reason=error.reason
+            )
+            return
+        error = error.__cause__ or error.__context__
+
+
 def _create_users_client() -> httpx.Client:
     """Pravi klijenta koji veruje samo našem CA i predstavlja se sertifikatom servisa."""
     if not TLS_ENABLED:
-        return httpx.Client(base_url=USERS_SERVICE_URL, timeout=USERS_SERVICE_TIMEOUT_SECONDS)
+        return httpx.Client(
+            base_url=USERS_SERVICE_URL,
+            timeout=USERS_SERVICE_TIMEOUT_SECONDS,
+            transport=UsersServiceTransport(),
+        )
 
     context = ssl.create_default_context(cafile=TLS_CA_FILE)
     context.load_cert_chain(TLS_CERT_FILE, TLS_KEY_FILE)
-    return httpx.Client(base_url=USERS_SERVICE_URL, timeout=USERS_SERVICE_TIMEOUT_SECONDS, verify=context)
+    return httpx.Client(
+        base_url=USERS_SERVICE_URL,
+        timeout=USERS_SERVICE_TIMEOUT_SECONDS,
+        transport=UsersServiceTransport(verify=context),
+    )
 
 
 users_client = _create_users_client()
@@ -60,6 +91,7 @@ def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> dict:
     if credentials is None:
+        log_security_event("ACCESS_DENIED", reason="NO_TOKEN")
         raise _unauthorized()
 
     try:

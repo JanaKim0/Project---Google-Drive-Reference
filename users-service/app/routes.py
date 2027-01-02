@@ -72,6 +72,7 @@ from app.security import (
     verify_otp,
     verify_password,
 )
+from app.security_log import log_security_event
 
 logger = logging.getLogger(__name__)
 
@@ -133,6 +134,11 @@ def _log_security_event(user_id, event: str, details: dict | None = None) -> Non
     audit_log_collection.insert_one(
         {"user_id": str(user_id), "event": event, **(details or {}), "created_at": datetime.now(timezone.utc)}
     )
+    log_security_event(event, user_id, **(details or {}))
+
+
+def _log_login_failure(reason: str, user: dict | None = None) -> None:
+    log_security_event("LOGIN_FAILED", user["_id"] if user else None, reason=reason)
 
 
 def _lock_expired_account(user) -> bool:
@@ -199,9 +205,11 @@ def register(data: RegisterRequest):
 def verify_account(data: VerifyRequest):
     user = users_collection.find_one({"verification_token_hash": hash_token(data.token)})
     if not user:
+        log_security_event("INVALID_TOKEN", reason="UNKNOWN_VERIFICATION_LINK")
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=INVALID_TOKEN_MESSAGE)
 
     if user["verification_token_expires_at"] < datetime.now(timezone.utc):
+        log_security_event("INVALID_TOKEN", user["_id"], reason="EXPIRED_VERIFICATION_LINK")
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=EXPIRED_TOKEN_MESSAGE)
 
     users_collection.update_one(
@@ -222,12 +230,15 @@ def login(data: LoginRequest, background_tasks: BackgroundTasks):
     password_valid = verify_password(data.password, password_hash)
 
     if not user or not password_valid:
+        _log_login_failure("WRONG_PASSWORD" if user else "UNKNOWN_USER", user)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=INVALID_CREDENTIALS_MESSAGE)
 
     if not user.get("is_verified"):
+        _log_login_failure("ACCOUNT_NOT_VERIFIED", user)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ACCOUNT_NOT_VERIFIED_MESSAGE)
 
     if is_password_expired(user.get("password_changed_at")):
+        _log_login_failure("PASSWORD_EXPIRED", user)
         if _lock_expired_account(user):
             background_tasks.add_task(
                 _send_password_expired_email_safely, user["_id"], user["email"], user["first_name"]
@@ -255,6 +266,7 @@ def login(data: LoginRequest, background_tasks: BackgroundTasks):
         logger.warning("Slanje OTP koda nije uspelo za korisnika %s", user["_id"])
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=OTP_SEND_FAILED_MESSAGE)
 
+    log_security_event("LOGIN_OTP_SENT", user["_id"])
     return MessageResponse(message="Kod za prijavu je poslat na imejl.")
 
 
@@ -270,17 +282,21 @@ def verify_login_otp(data: VerifyOtpRequest):
         return_document=ReturnDocument.AFTER,
     )
     if not user:
+        _log_login_failure("OTP_NOT_REQUESTED")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=INVALID_OTP_MESSAGE)
 
     if user["otp_attempts"] > OTP_MAX_ATTEMPTS:
+        _log_login_failure("TOO_MANY_OTP_ATTEMPTS", user)
         _clear_otp(user["_id"])
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=TOO_MANY_ATTEMPTS_MESSAGE)
 
     if user["otp_expires_at"] < datetime.now(timezone.utc):
+        _log_login_failure("OTP_EXPIRED", user)
         _clear_otp(user["_id"])
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=INVALID_OTP_MESSAGE)
 
     if not verify_otp(data.otp, user["otp_hash"]):
+        _log_login_failure("WRONG_OTP", user)
         remaining = OTP_MAX_ATTEMPTS - user["otp_attempts"]
         if remaining <= 0:
             _clear_otp(user["_id"])
@@ -295,8 +311,10 @@ def verify_login_otp(data: VerifyOtpRequest):
         {"$unset": OTP_FIELDS},
     )
     if result.modified_count == 0:
+        _log_login_failure("OTP_ALREADY_USED", user)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=INVALID_OTP_MESSAGE)
 
+    log_security_event("LOGIN_OTP", user["_id"])
     access_token = create_access_token(str(user["_id"]), user.get("role", "user"))
     return TokenResponse(access_token=access_token, expires_in=JWT_EXPIRE_MINUTES * 60)
 
@@ -348,9 +366,11 @@ def verify_magic_link(data: VerifyRequest, background_tasks: BackgroundTasks):
         {"$unset": MAGIC_LINK_FIELDS},
     )
     if not user or user["magic_link_expires_at"] < datetime.now(timezone.utc):
+        _log_login_failure("EXPIRED_MAGIC_LINK" if user else "INVALID_MAGIC_LINK", user)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=INVALID_MAGIC_LINK_MESSAGE)
 
     if is_password_expired(user.get("password_changed_at")):
+        _log_login_failure("PASSWORD_EXPIRED", user)
         if _lock_expired_account(user):
             background_tasks.add_task(
                 _send_password_expired_email_safely, user["_id"], user["email"], user["first_name"]
@@ -451,10 +471,12 @@ def confirm_password_reset(data: PasswordResetConfirmRequest):
     token_hash = hash_token(data.token)
     user = users_collection.find_one({"password_reset_token_hash": token_hash})
     if not user:
+        log_security_event("INVALID_TOKEN", reason="UNKNOWN_RESET_LINK")
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=INVALID_RESET_TOKEN_MESSAGE)
 
     now = datetime.now(timezone.utc)
     if user["password_reset_expires_at"] < now:
+        log_security_event("INVALID_TOKEN", user["_id"], reason="EXPIRED_RESET_LINK")
         users_collection.update_one({"_id": user["_id"]}, {"$unset": PASSWORD_RESET_FIELDS})
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=EXPIRED_RESET_TOKEN_MESSAGE)
 
@@ -837,10 +859,15 @@ def release_storage(data: StorageChangeRequest, user_id: str = Path(max_length=2
             }
         ],
         projection=QUOTA_PROJECTION,
-        return_document=ReturnDocument.AFTER,
+        return_document=ReturnDocument.BEFORE,
     )
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=USER_NOT_FOUND_MESSAGE)
+
+    used_bytes = user.get("storage_used_bytes", 0)
+    if data.size_bytes > used_bytes:
+        log_security_event("UNEXPECTED_STATE_CHANGE", user_id, reason="STORAGE_USAGE_BELOW_ZERO")
+    user["storage_used_bytes"] = max(used_bytes - data.size_bytes, 0)
     return _quota_response(user)
 
 

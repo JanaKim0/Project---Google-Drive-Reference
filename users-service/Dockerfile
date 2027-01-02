@@ -7,11 +7,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PORT=8001 \
     TLS_CERT_FILE=/certs/service.crt \
     TLS_KEY_FILE=/certs/service.key \
-    TLS_CA_FILE=/certs/ca.crt
+    TLS_CA_FILE=/certs/ca.crt \
+    SECURITY_LOG_FILE=/logs/security.log
 
 WORKDIR /service
 
-RUN useradd --create-home --uid 10001 app
+RUN useradd --create-home --uid 10001 app \
+    && mkdir /logs \
+    && chown app:app /logs \
+    && chmod 700 /logs
 
 COPY requirements.txt .
 RUN pip install -r requirements.txt
@@ -28,4 +32,4 @@ context = ssl.create_default_context(cafile=os.environ['TLS_CA_FILE']); \
 context.load_cert_chain(os.environ['TLS_CERT_FILE'], os.environ['TLS_KEY_FILE']); \
 urllib.request.urlopen('https://localhost:' + os.environ['PORT'] + '/health', timeout=3, context=context)"
 
-CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port \"$PORT\" --ssl-certfile \"$TLS_CERT_FILE\" --ssl-keyfile \"$TLS_KEY_FILE\" --ssl-ca-certs \"$TLS_CA_FILE\" --ssl-cert-reqs 2"]
+CMD ["python", "-m", "app.server"]

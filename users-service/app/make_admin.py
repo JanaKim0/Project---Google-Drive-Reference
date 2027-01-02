@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from app.auth import ADMIN_ROLE
 from app.db import audit_log_collection, users_collection
 from app.schemas import validate_email_value
+from app.security_log import log_security_event
 
 USAGE_MESSAGE = "Upotreba: python -m app.make_admin <imejl>"
 
@@ -26,6 +27,7 @@ def make_admin(email: str) -> tuple[bool, str]:
     audit_log_collection.insert_one(
         {"user_id": str(user["_id"]), "event": "ADMIN_ROLE_GRANTED", "created_at": datetime.now(timezone.utc)}
     )
+    log_security_event("ADMIN_ROLE_GRANTED", user["_id"])
     return True, f"Korisnik {email} je sada administrator."
 
 

@@ -15,7 +15,9 @@ ENV USERS_SERVICE_ADDRESS=users-service:8001 \
     INTERNAL_CERTS_DIR=/etc/nginx/internal-certs \
     NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 
-RUN apk add --no-cache openssl
+RUN apk add --no-cache openssl \
+    && mkdir /logs \
+    && chmod 700 /logs
 
 COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY generate-cert.sh /docker-entrypoint.d/05-generate-cert.sh

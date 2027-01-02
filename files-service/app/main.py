@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from app.auth import check_users_service, get_current_user
 from app.db import client, ensure_indexes
 from app.routes import router
+from app.security_log import RequestContextMiddleware, log_validation_failure
 from app.storage import ensure_bucket
 
 DEFAULT_MESSAGES = {
@@ -27,11 +28,14 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Files Service", lifespan=lifespan)
 
+app.add_middleware(RequestContextMiddleware)
 app.include_router(router)
 
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    log_validation_failure(exc)
+
     errors = {}
     for error in exc.errors():
         loc = error.get("loc", ())
