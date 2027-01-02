@@ -40,4 +40,6 @@ config.require(
 
 INTERNAL_API_KEY = config.secret("INTERNAL_API_KEY", min_length=16)
 
+SECURITY_LOG_FILE = os.environ.get("SECURITY_LOG_FILE")
+
 config.check("Files")

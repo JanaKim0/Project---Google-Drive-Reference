@@ -1,3 +1,4 @@
+import os
 from dotenv import load_dotenv
 
 from app.env import ConfigReader
@@ -32,6 +33,8 @@ DEFAULT_STORAGE_QUOTA_BYTES = config.integer("DEFAULT_STORAGE_QUOTA_BYTES")
 MAX_STORAGE_QUOTA_BYTES = config.integer("MAX_STORAGE_QUOTA_BYTES")
 
 INTERNAL_API_KEY = config.secret("INTERNAL_API_KEY", min_length=16)
+
+SECURITY_LOG_FILE = os.environ.get("SECURITY_LOG_FILE")
 
 USER_RATE_LIMIT_REQUESTS = config.integer("USER_RATE_LIMIT_REQUESTS")
 USER_RATE_LIMIT_WINDOW_SECONDS = config.integer("USER_RATE_LIMIT_WINDOW_SECONDS", maximum=3600)

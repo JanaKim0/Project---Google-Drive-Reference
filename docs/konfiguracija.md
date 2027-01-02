@@ -46,6 +46,10 @@ Putanje do sertifikata su `TLS_CERT_FILE`, `TLS_KEY_FILE` i `TLS_CA_FILE`. Zadat
 
 Zato u Docker-u `USERS_SERVICE_URL` mora da počinje sa `https://`. Pri lokalnom pokretanju nema sertifikata, pa počinje sa `http://`.
 
+## Bezbednosni logovi
+
+`SECURITY_LOG_FILE` je putanja do log-datoteke. Zadata je u `Dockerfile`-u svakog servisa. Pri lokalnom pokretanju nije zadata, pa se događaji samo ispisuju u terminalu.
+
 ## Šta mora da se poklapa
 
 - `INTERNAL_API_KEY` mora biti isti u Users i Files servisu, inače otpremanje datoteka ne radi.

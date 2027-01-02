@@ -20,4 +20,6 @@ TLS_KEY_FILE = config.text("TLS_KEY_FILE") if TLS_ENABLED else ""
 USERS_SERVICE_URL = config.url("USERS_SERVICE_URL", ("https://",) if TLS_ENABLED else ("http://",))
 USERS_SERVICE_TIMEOUT_SECONDS = config.number("USERS_SERVICE_TIMEOUT_SECONDS")
 
+SECURITY_LOG_FILE = os.environ.get("SECURITY_LOG_FILE")
+
 config.check("Notifications")

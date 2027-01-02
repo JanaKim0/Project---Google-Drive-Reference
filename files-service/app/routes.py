@@ -35,6 +35,7 @@ from app.schemas import (
     RenameRequest,
     validate_file_name,
 )
+from app.security_log import log_security_event
 from app.storage import (
     ObjectNotFoundError,
     StorageUnavailableError,
@@ -72,18 +73,7 @@ Sha256 = Annotated[str | None, Form(max_length=64, pattern=SHA256_PATTERN)]
 
 
 def _find_own_folder(folder_id: str, owner_id: str) -> dict:
-    try:
-        object_id = ObjectId(folder_id)
-    except InvalidId:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=FOLDER_NOT_FOUND_MESSAGE)
-
-    folder = items_collection.find_one(
-        {"_id": object_id, "owner_id": owner_id, "type": "folder"},
-        {"_id": 1, "name": 1, "ancestors": 1},
-    )
-    if not folder:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=FOLDER_NOT_FOUND_MESSAGE)
-    return folder
+    return _find_readable_item(folder_id, {"id": owner_id}, "folder", FOLDER_NOT_FOUND_MESSAGE)
 
 
 def _can_read(item: dict, user: dict) -> bool:
@@ -118,7 +108,10 @@ def _find_accessible_item(
     if item_type:
         query["type"] = item_type
     item = items_collection.find_one(query)
-    if not item or not can_access(item, user):
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=not_found_message)
+    if not can_access(item, user):
+        log_security_event("ACCESS_DENIED", user["id"], reason="NOT_OWNER", item_id=str(object_id))
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=not_found_message)
     return item
 
@@ -128,6 +121,7 @@ def _check_file_type_or_raise(name: str, file: UploadFile, user: dict) -> str:
         return check_file_type(name, file.file, ALLOWED_FILE_EXTENSIONS)
     except FileTypeError as e:
         logger.warning("Odbijeno otpremanje za korisnika %s: %s", user["id"], e.reason)
+        log_security_event("VALIDATION_FAILED", user["id"], fields=["file"], reason="FILE_TYPE_REJECTED")
         raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=e.message)
 
 
@@ -135,6 +129,7 @@ def _hash_or_raise(file: UploadFile, expected_sha256: str | None, user: dict) ->
     file_sha256 = sha256_of_file(file.file)
     if expected_sha256 is not None and expected_sha256.lower() != file_sha256:
         logger.warning("Odbijeno otpremanje za korisnika %s: kontrolna suma se ne poklapa", user["id"])
+        log_security_event("UNEXPECTED_STATE_CHANGE", user["id"], reason="UPLOAD_CHECKSUM_MISMATCH")
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=INTEGRITY_MISMATCH_MESSAGE)
     return file_sha256
 
@@ -298,6 +293,7 @@ def upload_file(
     try:
         name = validate_file_name(file.filename or "")
     except ValueError as e:
+        log_security_event("VALIDATION_FAILED", owner_id, fields=["file"], reason="INVALID_FILE_NAME")
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content={"detail": "Podaci nisu ispravni.", "errors": {"file": str(e)}},
@@ -305,6 +301,7 @@ def upload_file(
 
     size = _file_size(file)
     if size > MAX_UPLOAD_SIZE_BYTES:
+        log_security_event("VALIDATION_FAILED", owner_id, fields=["file"], reason="FILE_TOO_LARGE")
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail=FILE_TOO_LARGE_MESSAGE.format(limit=MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)),
@@ -365,6 +362,7 @@ def upload_file_version(
 
     size = _file_size(file)
     if size > MAX_UPLOAD_SIZE_BYTES:
+        log_security_event("VALIDATION_FAILED", owner_id, fields=["file"], reason="FILE_TOO_LARGE")
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail=FILE_TOO_LARGE_MESSAGE.format(limit=MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)),
@@ -469,4 +467,10 @@ def check_file_integrity(file_id: FileId, user: dict = Depends(get_current_user)
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=FILE_CHANGED_MESSAGE)
 
     logger.error("Narušen integritet datoteke %s korisnika %s", item["_id"], item["owner_id"])
+    log_security_event(
+        "UNEXPECTED_STATE_CHANGE",
+        user["id"],
+        reason="FILE_CONTENT_MISSING" if actual_sha256 is None else "FILE_CONTENT_MODIFIED",
+        item_id=str(item["_id"]),
+    )
     return IntegrityResponse(status="MODIFIED", sha256=expected_sha256, checked_at=datetime.now(timezone.utc))

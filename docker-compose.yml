@@ -82,6 +82,7 @@ services:
       - "8001:8001"
     volumes:
       - users-certs:/certs:ro
+      - users-logs:/logs
     depends_on:
       certs:
         condition: service_completed_successfully
@@ -102,6 +103,7 @@ services:
       - "8002:8002"
     volumes:
       - files-certs:/certs:ro
+      - files-logs:/logs
     depends_on:
       certs:
         condition: service_completed_successfully
@@ -121,6 +123,7 @@ services:
       - "8003:8003"
     volumes:
       - notifications-certs:/certs:ro
+      - notifications-logs:/logs
     depends_on:
       certs:
         condition: service_completed_successfully
@@ -138,6 +141,7 @@ services:
     volumes:
       - gateway-certs:/etc/nginx/certs
       - gateway-internal-certs:/etc/nginx/internal-certs:ro
+      - gateway-logs:/logs
     depends_on:
       certs:
         condition: service_completed_successfully
@@ -172,3 +176,7 @@ volumes:
   files-certs:
   notifications-certs:
   gateway-internal-certs:
+  users-logs:
+  files-logs:
+  notifications-logs:
+  gateway-logs:
